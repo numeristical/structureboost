@@ -1,11 +1,19 @@
 name: release
 
 # Publishing happens only when a version tag (e.g. v0.8.0) is pushed.
-# Running the workflow by hand ("Run workflow" in the Actions tab) builds and
-# tests every wheel without uploading anything: a dry run.
+# Pull requests that touch the build, and running the workflow by hand
+# ("Run workflow" in the Actions tab), build and test every wheel without
+# uploading anything: a dry run.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - "structureboost/**"
+      - "setup.py"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
