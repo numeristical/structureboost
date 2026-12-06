@@ -493,19 +493,16 @@ class Coarsage(StructureBoostMulti):
         fine_binpts = self.get_fine_binpts(num_trees_to_use)
         if self.initial_model is None:
             init_pdf_fine = self.init_pdf.add_binpts(fine_binpts)
-            init_logprobmat_fine = np.tile(np.log(np.maximum(
-                                            init_pdf_fine.probvec,eps)), 
-                                                (num_rows,1))
+            init_logprobvec_fine = np.log(np.maximum(init_pdf_fine.probvec, eps))
         else:
             warnings.warn("Initial model not yet implented")
-        tree_pred_tens_coarse = predict_with_tensor_c_mc(
-                                self.pred_tens_float[:num_trees_to_use,:,:],
-                                self.pred_tens_int[:num_trees_to_use,:,:],
-                                X_test, self.num_classes)
-        bv_mat = np.array(self.binpt_vec_list).copy()
-        out_mat = tensor_result_sum_fine(tree_pred_tens_coarse, bv_mat, fine_binpts,
-                                        self.learning_rate)
-        out_mat = init_logprobmat_fine + out_mat
+        # tree traversal and summing onto the fine grid in one pass
+        out_mat = predict_fine_logits(
+                        self.pred_tens_float[:num_trees_to_use,:,:],
+                        self.pred_tens_int[:num_trees_to_use,:,:],
+                        X_test, np.array(self.binpt_vec_list[:num_trees_to_use]),
+                        fine_binpts, self.learning_rate)
+        out_mat += init_logprobvec_fine
         probmat = self.softmax_mat(out_mat)
         return(PdfGroup(fine_binpts, probmat=probmat))
 
@@ -839,45 +836,232 @@ cdef _tensor_result_sum_fine(double[:, :, ::1] coarse_pred,
 
     if bv_mat.shape[0] < nt:
         raise ValueError("bv_mat has fewer rows than coarse_pred has trees")
-    # last usable coarse bin of each tree
-    cdef Py_ssize_t last_bin = min(bv_mat.shape[1] - 1, num_cb) - 1
 
-    out_np = np.empty((num_rows, max(num_fi, 0)))
+    out_np = np.zeros((num_rows, max(num_fi, 0)))
     cdef double[:, ::1] out = out_np
     if num_rows == 0 or num_fi <= 0 or nt == 0:
-        out_np[:] = 0.0
         return out_np
 
-    # 1. Walk the fine grid once (independent of the rows) and record each
-    #    point where a tree moves to its next coarse bin. Recorded in order
-    #    of fine bin, so step 2 can consume them sequentially.
-    cdef Py_ssize_t[::1] ptr = np.zeros(nt, dtype=np.intp)
-    cdef Py_ssize_t[::1] ev_fine = np.empty(nt * (last_bin + 1), dtype=np.intp)
-    cdef Py_ssize_t[::1] ev_tree = np.empty(nt * (last_bin + 1), dtype=np.intp)
-    cdef Py_ssize_t[::1] ev_bin = np.empty(nt * (last_bin + 1), dtype=np.intp)
-    for f in range(num_fi - 1):
-        for i in range(nt):
-            if ptr[i] < last_bin and fine_binpts[f + 1] >= bv_mat[i, ptr[i] + 1]:
-                ptr[i] += 1
-                ev_fine[num_ev] = f + 1
-                ev_tree[num_ev] = i
-                ev_bin[num_ev] = ptr[i]
-                num_ev += 1
+    # 1. Where each tree moves to its next coarse bin (independent of rows).
+    ev_fine_np, ev_tree_np, ev_bin_np = _fine_grid_events(
+        bv_mat, fine_binpts, nt, min(bv_mat.shape[1] - 1, num_cb) - 1)
+    cdef Py_ssize_t[::1] ev_fine = ev_fine_np
+    cdef Py_ssize_t[::1] ev_tree = ev_tree_np
+    cdef Py_ssize_t[::1] ev_bin = ev_bin_np
+    num_ev = ev_fine.shape[0]
 
     # 2. One pass per row, updating the running sum at each recorded change.
-    for r in range(num_rows):
+    with nogil:
+        for r in range(num_rows):
+            s = 0.0
+            for i in range(nt):
+                s += coarse_pred[r, i, 0]
+            e = 0
+            for f in range(num_fi):
+                while e < num_ev and ev_fine[e] == f:
+                    t = ev_tree[e]
+                    c = ev_bin[e]
+                    s += coarse_pred[r, t, c] - coarse_pred[r, t, c - 1]
+                    e += 1
+                out[r, f] = lr * s
+    return out_np
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+cdef _fine_grid_events(double[:, ::1] bv_mat, double[::1] fine_binpts,
+                       Py_ssize_t nt, Py_ssize_t last_bin):
+    """Where each tree moves on to its next coarse bin along the fine grid.
+
+    Returns arrays (ev_fine, ev_tree, ev_bin), sorted by ev_fine: at fine
+    bin ev_fine[e], tree ev_tree[e] moves from coarse bin ev_bin[e]-1 to
+    ev_bin[e]. A tree is in coarse bin 0 at fine bin 0 and never moves past
+    last_bin.
+    """
+    cdef Py_ssize_t num_fi = fine_binpts.shape[0] - 1
+    cdef Py_ssize_t f, i, num_ev = 0
+    cdef Py_ssize_t max_ev = nt * max(last_bin, 0)
+    ev_fine_np = np.empty(max_ev, dtype=np.intp)
+    ev_tree_np = np.empty(max_ev, dtype=np.intp)
+    ev_bin_np = np.empty(max_ev, dtype=np.intp)
+    cdef Py_ssize_t[::1] ev_fine = ev_fine_np
+    cdef Py_ssize_t[::1] ev_tree = ev_tree_np
+    cdef Py_ssize_t[::1] ev_bin = ev_bin_np
+    cdef Py_ssize_t[::1] ptr = np.zeros(max(nt, 1), dtype=np.intp)
+    with nogil:
+        for f in range(num_fi - 1):
+            for i in range(nt):
+                if ptr[i] < last_bin and fine_binpts[f + 1] >= bv_mat[i, ptr[i] + 1]:
+                    ptr[i] += 1
+                    ev_fine[num_ev] = f + 1
+                    ev_tree[num_ev] = i
+                    ev_bin[num_ev] = ptr[i]
+                    num_ev += 1
+    return ev_fine_np[:num_ev], ev_tree_np[:num_ev], ev_bin_np[:num_ev]
+
+
+# Node layout of the prediction tensors (see Coarsage.convert_subtree)
+cdef enum:
+    # pred_tens_float[tree, node, :]: threshold, node weight, leaf values...
+    F_THRESH = 0
+    F_VALUES_START = 2
+    # pred_tens_int[tree, node, :]: node type, feature column, left child,
+    # right child, NA goes left, number of left categories, left categories...
+    I_NODE_TYPE = 0
+    I_FEATURE_COL = 1
+    I_LEFT_CHILD = 2
+    I_RIGHT_CHILD = 3
+    I_NA_LEFT = 4
+    I_NUM_CAT_VALS = 5
+    I_CAT_VALS_START = 6
+    # node types
+    NODE_LEAF = 0
+    NODE_NUMER = 1
+    NODE_CATEG = 2
+
+
+def predict_fine_logits(pred_tens_float, pred_tens_int, X, bv_mat,
+                        fine_binpts, double lr, Py_ssize_t chunk_size=4096):
+    """Tree traversal and fine-grid sum in one pass.
+
+    Equivalent to::
+
+        coarse = predict_with_tensor_c_mc(pred_tens_float, pred_tens_int, X, num_classes)
+        tensor_result_sum_fine(coarse, bv_mat, fine_binpts, lr)
+
+    but never builds the (rows x trees x coarse bins) array of leaf values:
+    each row's leaf in each tree is found and its values are summed onto the
+    fine grid directly. Rows are processed in chunks of ``chunk_size``, so
+    the only per-row storage besides the output is one leaf index per tree.
+
+    Parameters
+    ----------
+    pred_tens_float, pred_tens_int : prediction tensors for the trees to
+        use (shape (num_trees, max_nodes, ...)), as built by
+        Coarsage.get_tensors_for_predict
+    X : array, shape (num_rows, num_features)
+    bv_mat : array, shape (>= num_trees, num_coarse_bins + 1)
+    fine_binpts : array, shape (num_fine_bins + 1,)
+    lr : learning rate
+
+    Returns
+    -------
+    array, shape (num_rows, num_fine_bins)
+    """
+    cdef double[:, :, ::1] dtm_float = np.ascontiguousarray(pred_tens_float, dtype=np.float64)
+    cdef np.int32_t[:, :, ::1] dtm_int = np.ascontiguousarray(pred_tens_int, dtype=np.int32)
+    cdef double[:, ::1] feats = np.ascontiguousarray(X, dtype=np.float64)
+    cdef double[:, ::1] bv = np.ascontiguousarray(bv_mat, dtype=np.float64)
+    cdef double[::1] fine = np.ascontiguousarray(fine_binpts, dtype=np.float64)
+
+    cdef Py_ssize_t nt = dtm_int.shape[0]
+    cdef Py_ssize_t num_rows = feats.shape[0]
+    cdef Py_ssize_t num_fi = fine.shape[0] - 1
+    if bv.shape[0] < nt:
+        raise ValueError("bv_mat has fewer rows than there are trees")
+    if dtm_float.shape[0] != nt or dtm_float.shape[1] != dtm_int.shape[1]:
+        raise ValueError("pred_tens_float and pred_tens_int do not match")
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+
+    out_np = np.zeros((num_rows, max(num_fi, 0)))
+    if num_rows == 0 or num_fi <= 0 or nt == 0:
+        return out_np
+    cdef double[:, ::1] out = out_np
+
+    # a tree's coarse bins are its leaf-value slots; never go past either
+    ev_fine_np, ev_tree_np, ev_bin_np = _fine_grid_events(
+        bv, fine, nt, min(bv.shape[1] - 1, dtm_float.shape[2] - F_VALUES_START) - 1)
+    cdef Py_ssize_t[::1] ev_fine = ev_fine_np
+    cdef Py_ssize_t[::1] ev_tree = ev_tree_np
+    cdef Py_ssize_t[::1] ev_bin = ev_bin_np
+
+    cdef np.int32_t[:, ::1] leaves = np.empty((min(chunk_size, num_rows), nt),
+                                              dtype=np.int32)
+    cdef Py_ssize_t start, end
+    for start in range(0, num_rows, chunk_size):
+        end = min(start + chunk_size, num_rows)
+        with nogil:
+            _find_leaves(dtm_float, dtm_int, feats, start, end, leaves)
+            _sum_leaves_fine(dtm_float, leaves, start, end, ev_fine, ev_tree,
+                             ev_bin, lr, out)
+    return out_np
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+cdef void _find_leaves(double[:, :, ::1] dtm_float,
+                       np.int32_t[:, :, ::1] dtm_int,
+                       double[:, ::1] feats,
+                       Py_ssize_t start, Py_ssize_t end,
+                       np.int32_t[:, ::1] leaves) noexcept nogil:
+    # Same traversal as predict_with_tensor_c_mc, but records the leaf's
+    # node index instead of copying its values. Trees are the outer loop so
+    # each tree's nodes stay in cache across the chunk's rows.
+    cdef Py_ssize_t k, r, cn, j, cat_end
+    cdef np.int32_t node_type
+    cdef double val
+    cdef bint found
+    for k in range(dtm_int.shape[0]):
+        for r in range(start, end):
+            cn = 0
+            while True:
+                node_type = dtm_int[k, cn, I_NODE_TYPE]
+                if node_type == NODE_NUMER:
+                    val = feats[r, dtm_int[k, cn, I_FEATURE_COL]]
+                    if val != val:   # NaN
+                        cn = (dtm_int[k, cn, I_LEFT_CHILD] if dtm_int[k, cn, I_NA_LEFT]
+                              else dtm_int[k, cn, I_RIGHT_CHILD])
+                    elif val < dtm_float[k, cn, F_THRESH]:
+                        cn = dtm_int[k, cn, I_LEFT_CHILD]
+                    else:
+                        cn = dtm_int[k, cn, I_RIGHT_CHILD]
+                elif node_type == NODE_CATEG:
+                    val = feats[r, dtm_int[k, cn, I_FEATURE_COL]]
+                    found = 0
+                    cat_end = I_CAT_VALS_START + dtm_int[k, cn, I_NUM_CAT_VALS]
+                    for j in range(I_CAT_VALS_START, cat_end):
+                        if val == dtm_int[k, cn, j]:
+                            found = 1
+                            break
+                    cn = (dtm_int[k, cn, I_LEFT_CHILD] if found
+                          else dtm_int[k, cn, I_RIGHT_CHILD])
+                else:
+                    # NODE_LEAF (any other value would mean a malformed
+                    # tensor; stop rather than loop forever)
+                    break
+            leaves[r - start, k] = <np.int32_t>cn
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+cdef void _sum_leaves_fine(double[:, :, ::1] dtm_float,
+                           np.int32_t[:, ::1] leaves,
+                           Py_ssize_t start, Py_ssize_t end,
+                           Py_ssize_t[::1] ev_fine, Py_ssize_t[::1] ev_tree,
+                           Py_ssize_t[::1] ev_bin, double lr,
+                           double[:, ::1] out) noexcept nogil:
+    # Running-sum version of tensor_result_sum_fine, reading each tree's
+    # values straight from the row's leaf.
+    cdef Py_ssize_t nt = leaves.shape[1]
+    cdef Py_ssize_t num_fi = out.shape[1]
+    cdef Py_ssize_t num_ev = ev_fine.shape[0]
+    cdef Py_ssize_t r, i, f, e, t, c, lf
+    cdef double s
+    for r in range(start, end):
         s = 0.0
         for i in range(nt):
-            s += coarse_pred[r, i, 0]
+            s += dtm_float[i, leaves[r - start, i], F_VALUES_START]
         e = 0
         for f in range(num_fi):
             while e < num_ev and ev_fine[e] == f:
                 t = ev_tree[e]
                 c = ev_bin[e]
-                s += coarse_pred[r, t, c] - coarse_pred[r, t, c - 1]
+                lf = leaves[r - start, t]
+                s += (dtm_float[t, lf, F_VALUES_START + c]
+                      - dtm_float[t, lf, F_VALUES_START + c - 1])
                 e += 1
             out[r, f] = lr * s
-    return out_np
 
 # @cython.boundscheck(False)  # Deactivate bounds checking
 # @cython.wraparound(False)   # Deactivate negative indexing.

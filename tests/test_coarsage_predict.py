@@ -124,3 +124,102 @@ def test_predict_distributions_matches_reference(small_coarsage_model,
     assert probmat.shape == expected.shape
     np.testing.assert_allclose(probmat, expected, rtol=1e-9, atol=1e-14)
     np.testing.assert_allclose(probmat.sum(axis=1), 1.0)
+
+
+# --- predict_fine_logits: tree traversal and fine-grid sum in one pass ---
+
+@pytest.fixture(scope="module")
+def coarsage_model_categ_nan():
+    """Coarsage model with a categorical_int feature and missing values."""
+    rng = np.random.default_rng(0)
+    n = 3000
+    month = rng.integers(1, 13, n)
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    x2[rng.random(n) < 0.15] = np.nan          # missing values in training
+    y = (np.sin(month / 12 * 2 * np.pi) * 2 + x1
+         + np.nan_to_num(x2) + rng.normal(size=n))
+    X = pd.DataFrame({"month": month, "x1": x1, "x2": x2})
+    fc = stb.get_basic_config(X, stb.default_config_dict())
+    fc["month"] = {"feature_type": "categorical_int",
+                   "graph": stb.graphs.cycle_int_graph(1, 12),
+                   "split_method": "contraction",
+                   "contraction_size": np.inf,
+                   "max_splits_to_search": np.inf}
+    model = stb.Coarsage(num_trees=30, feature_configs=fc, num_coarse_bins=15,
+                         max_resolution=400, learning_rate=0.05, max_depth=4)
+    model.fit(X, y)
+    model.get_tensors_for_predict()
+    # the model must exercise categorical splits and NaN routing
+    node_types = model.pred_tens_int[:, :, 0]
+    assert np.any(node_types == 2), "no categorical_int splits"
+    assert np.any((node_types == 1) & (model.pred_tens_int[:, :, 1] == 2)), "no splits on x2"
+    # test rows: include NaNs, and a month (13) never seen in training
+    X_test = X.iloc[:400].to_numpy().copy()
+    X_test[::7, 1] = np.nan
+    X_test[::11, 0] = 13
+    return model, X_test
+
+
+def two_step_logits(model, X, nt):
+    """The previous predict path: per-tree leaf values, then the sum."""
+    coarse = coarsage.predict_with_tensor_c_mc(
+        model.pred_tens_float[:nt], model.pred_tens_int[:nt], X,
+        model.num_classes)
+    return reference_sum_fine(coarse, np.array(model.binpt_vec_list)[:nt],
+                              model.get_fine_binpts(nt), model.learning_rate)
+
+
+@pytest.mark.parametrize("chunk_size", [1, 7, 4096])
+@pytest.mark.parametrize("nt", [1, 10, 30])
+def test_predict_fine_logits_matches_two_step(coarsage_model_categ_nan,
+                                              chunk_size, nt):
+    model, X_test = coarsage_model_categ_nan
+    out = coarsage.predict_fine_logits(
+        model.pred_tens_float[:nt], model.pred_tens_int[:nt], X_test,
+        np.array(model.binpt_vec_list)[:nt], model.get_fine_binpts(nt),
+        model.learning_rate, chunk_size=chunk_size)
+    np.testing.assert_allclose(out, two_step_logits(model, X_test, nt),
+                               rtol=1e-10, atol=1e-12)
+
+
+def test_predict_fine_logits_input_layouts(coarsage_model_categ_nan):
+    # Fortran-ordered features (as DataFrame.to_numpy() can give) and
+    # integer feature arrays give the same result.
+    model, X_test = coarsage_model_categ_nan
+    nt = model.num_trees_for_prediction
+    args = (model.pred_tens_float[:nt], model.pred_tens_int[:nt])
+    rest = (np.array(model.binpt_vec_list)[:nt], model.get_fine_binpts(nt),
+            model.learning_rate)
+    expected = coarsage.predict_fine_logits(*args, X_test, *rest)
+    np.testing.assert_array_equal(
+        coarsage.predict_fine_logits(*args, np.asfortranarray(X_test), *rest),
+        expected)
+    X_int = np.nan_to_num(X_test).round().astype(np.int64)
+    np.testing.assert_allclose(
+        coarsage.predict_fine_logits(*args, X_int, *rest),
+        two_step_logits(model, X_int.astype(float), nt), rtol=1e-10, atol=1e-12)
+
+
+def test_predict_fine_logits_empty(coarsage_model_categ_nan):
+    model, X_test = coarsage_model_categ_nan
+    nt = 5
+    out = coarsage.predict_fine_logits(
+        model.pred_tens_float[:nt], model.pred_tens_int[:nt], X_test[:0],
+        np.array(model.binpt_vec_list)[:nt], model.get_fine_binpts(nt),
+        model.learning_rate)
+    assert out.shape == (0, len(model.get_fine_binpts(nt)) - 1)
+
+
+def test_predict_distributions_categ_nan(coarsage_model_categ_nan):
+    # End to end on the categorical/NaN model, including a DataFrame input.
+    model, X_test = coarsage_model_categ_nan
+    nt = model.num_trees_for_prediction
+    fine = model.get_fine_binpts(nt)
+    init = np.log(np.maximum(model.init_pdf.add_binpts(fine).probvec, 1e-16))
+    expected = model.softmax_mat(init + two_step_logits(model, X_test, nt))
+    np.testing.assert_allclose(model.predict_distributions(X_test).probmat,
+                               expected, rtol=1e-9, atol=1e-14)
+    df = pd.DataFrame(X_test, columns=["month", "x1", "x2"])
+    np.testing.assert_allclose(model.predict_distributions(df).probmat,
+                               expected, rtol=1e-9, atol=1e-14)
