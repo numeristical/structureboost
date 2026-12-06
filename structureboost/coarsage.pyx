@@ -1,12 +1,12 @@
 # cython: profile=True
 # cython: language_level=3
 
-from structure_gb_multi import StructureBoostMulti, get_one_hot_mat, c_crps_disc_link_der_12_vec_sp
-from structure_gb_multi import c_str_entropy_link_der_12_vec_sp, c_entropy_link_der_12_vec_sp
-from structure_dt_multi import StructureDecisionTreeMulti
-from pdf_discrete import PdfDiscrete, get_part, chain_partition, get_pdf_from_data
-from pdf_group import PdfGroup, log_loss_pdf, crps_mean
-from structure_gb import get_basic_config, default_config_dict
+from .structure_gb_multi import StructureBoostMulti, get_one_hot_mat, c_crps_disc_link_der_12_vec_sp
+from .structure_gb_multi import c_str_entropy_link_der_12_vec_sp, c_entropy_link_der_12_vec_sp
+from .structure_dt_multi import StructureDecisionTreeMulti
+from .pdf_discrete import PdfDiscrete, get_part, chain_partition, get_pdf_from_data
+from .pdf_group import PdfGroup, log_loss_pdf, crps_mean
+from .structure_gb import get_basic_config, default_config_dict
 import numpy as np
 import pandas as pd
 import warnings

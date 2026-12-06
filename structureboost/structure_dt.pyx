@@ -2,7 +2,7 @@
 # cython: language_level=3
 
 """Decision Tree based on Discrete Graph structure"""
-import graphs
+from . import graphs
 import copy
 import random
 import warnings
@@ -656,7 +656,10 @@ class StructureDecisionTree(object):
             root_dist_list = [(a, b) for a, b in drd.items()]
             vertex_arr = np.array([x[0] for x in root_dist_list])
             dist_arr = np.array([x[1] for x in root_dist_list])
-            vertex_order = vertex_arr[np.argsort(-dist_arr)]
+            # stable sort: vertices at equal distance keep a fixed order on every
+            # platform (numpy's default sort may order ties differently, e.g.
+            # with the AVX-512 sort used by numpy 2.x on x86)
+            vertex_order = vertex_arr[np.argsort(-dist_arr, kind='stable')]
             vertex_to_split_dict = {vertex: set([vertex])
                                     for vertex in curr_span_tree.vertices}
             best_split_of_feat = self._eval_span_tree(feature_vec_node,g_h_train_node,

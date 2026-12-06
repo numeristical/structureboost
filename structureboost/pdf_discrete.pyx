@@ -177,7 +177,7 @@ class PdfDiscrete(object):
         plt.plot(self.binvec, self.cum_prob, **kwargs)
 
     def pred_region(self, alpha):
-        order = np.argsort(-self.densityvec)
+        order = np.argsort(-self.densityvec, kind='stable')
         cum_prob = np.cumsum(self.probvec[order])
         index = np.min(np.where(cum_prob>=alpha))
         inc_int = np.sort(order[:index+1])
@@ -198,7 +198,7 @@ class PdfDiscrete(object):
         return(int_list)
 
     def pred_region_bins(self, coverage):
-        order = np.argsort(-self.densityvec)
+        order = np.argsort(-self.densityvec, kind='stable')
         cum_prob = np.cumsum(self.probvec[order])
         index = np.min(np.where(cum_prob>=(coverage)))
         inc_int = np.sort(order[:index+1])
@@ -206,7 +206,7 @@ class PdfDiscrete(object):
 
     def pred_region_cdf(self, val):
         bin_num = np.digitize(val, self.binvec) - 1
-        order = np.argsort(-self.densityvec)
+        order = np.argsort(-self.densityvec, kind='stable')
         loc = np.where(order==bin_num)[0][0]
         cum_prob = np.cumsum(np.concatenate(([0],self.probvec[order])))
         cdf_val = (cum_prob[loc+1] + cum_prob[loc])/2

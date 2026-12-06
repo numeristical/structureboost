@@ -5,13 +5,13 @@
 import warnings
 import numpy as np
 import pandas as pd
-import structure_dt as stdt
-import graphs
+from . import structure_dt as stdt
+from . import graphs
 import random
-from structure_gb import StructureBoost
+from .structure_gb import StructureBoost
 from libc.math cimport log as clog
 from libc.math cimport exp
-from structure_dt_multi import StructureDecisionTreeMulti
+from .structure_dt_multi import StructureDecisionTreeMulti
 from scipy.special import softmax
 cimport numpy as np
 np.import_array()

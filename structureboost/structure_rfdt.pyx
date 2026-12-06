@@ -2,14 +2,14 @@
 # cython: language_level=3
 
 """Decision Tree based on Discrete Graph structure"""
-import graphs
+from . import graphs
 import copy
 import random
 import warnings
 import numpy as np
 import scipy as sp
 import pandas as pd
-from structure_dt import StructureDecisionTree
+from .structure_dt import StructureDecisionTree
 from libc.math cimport log as clog
 from libc.math cimport isnan
 cimport numpy as np

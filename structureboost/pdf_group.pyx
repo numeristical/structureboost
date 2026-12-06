@@ -2,7 +2,7 @@
 # cython: language_level=3
 
 import numpy as np
-from pdf_discrete import PdfDiscrete
+from .pdf_discrete import PdfDiscrete
 import warnings
 
 cimport numpy as np

@@ -1,10 +1,13 @@
 import numpy as np
 import pandas as pd
 import structureboost as stb
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data_for_tests"
 
 def test_prob_reg_simple_conc():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/concrete_simplified.csv')
+    df = pd.read_csv(DATA_DIR / 'concrete_simplified.csv')
 
     np.random.seed(999)
     foldnum = np.random.randint(0,10,df.shape[0])
@@ -29,7 +32,7 @@ def test_prob_reg_simple_conc():
 
 def test_prob_reg_evalset_conc():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/concrete_simplified.csv')
+    df = pd.read_csv(DATA_DIR / 'concrete_simplified.csv')
 
     np.random.seed(999)
     foldnum = np.random.randint(0,10,df.shape[0])

@@ -2,12 +2,11 @@
 # cython: language_level=3
 
 import warnings
-from pdf_discrete import PdfDiscrete
-from pdf_group import PdfGroup
-from pdf_set import PdfSet
+from .pdf_discrete import PdfDiscrete
+from .pdf_group import PdfGroup
+from .pdf_set import PdfSet
 import numpy as np
 import pandas as pd
-import ml_insights as mli
 
 class PdfConformalizer(object):
 

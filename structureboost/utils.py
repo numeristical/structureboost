@@ -1,4 +1,4 @@
-import graphs
+from . import graphs
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -7,7 +7,9 @@ import matplotlib.pyplot as plt
 def get_basic_config_series(feature_vec, default_config):
     config_dict = {}
     graph_out = None
-    if feature_vec.dtype == 'O':
+    # pandas >= 3 stores text columns with a string dtype rather than object
+    if (pd.api.types.is_object_dtype(feature_vec.dtype) or
+            pd.api.types.is_string_dtype(feature_vec.dtype)):
         config_dict['feature_type'] = 'categorical_str'
         config_dict['graph'] = graphs.complete_graph(pd.unique(
                                                      feature_vec.dropna()))

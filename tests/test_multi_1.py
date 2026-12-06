@@ -1,10 +1,13 @@
 import numpy as np
 import pandas as pd
 import structureboost as stb
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data_for_tests"
 
 def test_multi_random_part():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/seattle_house_sample_data.csv')
+    df = pd.read_csv(DATA_DIR / 'seattle_house_sample_data.csv')
 
     # make the adjacency graph for Seattle zipcodes
     seattle_zipcode_list = [98177, 98133, 98155,98125,98117, 98103, 98107, 98115, 98105,
@@ -94,7 +97,7 @@ def test_multi_random_part():
 
 def test_multi_fixed_part():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/seattle_house_sample_data.csv')
+    df = pd.read_csv(DATA_DIR / 'seattle_house_sample_data.csv')
 
     # make the adjacency graph for Seattle zipcodes
     seattle_zipcode_list = [98177, 98133, 98155,98125,98117, 98103, 98107, 98115, 98105,

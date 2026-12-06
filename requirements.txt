@@ -1,6 +1,0 @@
-pandas>=1.0,
-numpy>=1.21,
-scipy>=1.6,
-matplotlib>=1.0,
-joblib>=0.14.1,
-ml_insights>=1.0.4

@@ -1,13 +1,22 @@
 import numpy as np
 import pandas as pd
 import structureboost as stb
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data_for_tests"
 
 def test_shap_simple_reg_conc():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/concrete_simplified.csv')
+    df = pd.read_csv(DATA_DIR / 'concrete_simplified.csv')
     df.columns = ['cement', 'blast_furnace_slag', 'fly_ash', 
                        'water', 'superplasticizer', 'coarse_agg', 
                        'fine_agg', 'age_days','strength']
+    # pandas 2 and pandas 3 parse values such as 47.029847436000004 to floats
+    # that differ in the last bit. This data contains tied splits (different
+    # features partitioning the training rows identically), so that difference
+    # flips which feature is chosen and moves SHAP credit between features.
+    # Rounding makes the input identical under both parsers.
+    df['strength'] = df['strength'].round(10)
     np.random.seed(999)
     foldnum = np.random.randint(0,10,df.shape[0])
 
@@ -35,7 +44,7 @@ def test_shap_simple_reg_conc():
 
 def test_shap_simple_clf_conc():
     # Load the data
-    df = pd.read_csv('tests/data_for_tests/concrete_simplified.csv')
+    df = pd.read_csv(DATA_DIR / 'concrete_simplified.csv')
     df.columns = ['cement', 'blast_furnace_slag', 'fly_ash', 
                        'water', 'superplasticizer', 'coarse_agg', 
                        'fine_agg', 'age_days','strength']
@@ -71,7 +80,7 @@ def test_shap_simple_clf_conc():
     assert(np.allclose(sv, result, rtol=.01, atol=.01))
 
 def test_categ_shap1():
-    df_ca_PRCP = pd.read_csv('tests/data_for_tests/CA_PRCP_sm.csv')
+    df_ca_PRCP = pd.read_csv(DATA_DIR / 'CA_PRCP_sm.csv')
     CA_graph = stb.graphs.CA_county_graph()
     county_int_graph, map_dict = stb.graphs.integerize_graph(CA_graph)
     df_ca_PRCP['county_int'] = df_ca_PRCP.county.apply(lambda x: map_dict[x])
@@ -103,16 +112,18 @@ def test_categ_shap1():
     stboost_CA.fit(X_train, y_train)
 
     sv = np.round(stboost_CA.predict_shap(X_test.iloc[:10,:].astype(float)), decimals=3)
-    resmat = np.array([[ 0.399, -0.698, -1.631],
-       [ 0.063,  0.564, -1.631],
-       [ 0.035, -0.678, -1.631],
-       [ 0.395, -0.136, -1.631],
-       [ 0.107,  0.393, -1.631],
-       [ 0.087,  0.59 , -1.631],
-       [ 0.063,  0.587, -1.631],
-       [ 0.069,  0.641, -1.631],
-       [ 0.059,  0.638, -1.631],
-       [-0.013,  0.368, -1.631]])
+    # Values from 0.8.0, where span-tree vertices are ordered with a stable
+    # sort; earlier values depended on numpy's platform-specific tie order.
+    resmat = np.array([[ 0.377, -0.681, -1.631],
+       [ 0.064,  0.554, -1.631],
+       [ 0.045, -0.674, -1.631],
+       [ 0.368, -0.127, -1.631],
+       [ 0.119,  0.402, -1.631],
+       [ 0.079,  0.584, -1.631],
+       [ 0.073,  0.586, -1.631],
+       [ 0.058,  0.626, -1.631],
+       [ 0.065,  0.625, -1.631],
+       [-0.026,  0.356, -1.631]])
     assert(np.allclose(sv, resmat, atol=.01, rtol=.01))
 
 

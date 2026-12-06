@@ -1,0 +1,2 @@
+include structureboost/*.pyx
+exclude structureboost/*.c

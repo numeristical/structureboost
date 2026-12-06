@@ -1,12 +1,15 @@
 import numpy as np
 import pandas as pd
 import structureboost as stb
+from pathlib import Path
+
+DATA_DIR = Path(__file__).parent / "data_for_tests"
 
 
 
 def test_prem_pred_onehot():
-    df_train = pd.read_csv('tests/data_for_tests/df_prem_pred_train.csv')
-    df_test = pd.read_csv('tests/data_for_tests/df_prem_pred_test.csv')
+    df_train = pd.read_csv(DATA_DIR / 'df_prem_pred_train.csv')
+    df_test = pd.read_csv(DATA_DIR / 'df_prem_pred_test.csv')
     feature_list = ['state', 'home_dwell_cov', 'home_pp_cov', 'pp_ratio']
     X_train = df_train.loc[:, feature_list]
     X_test = df_test.loc[:, feature_list]
@@ -45,8 +48,8 @@ def test_prem_pred_onehot():
 
 
 def test_graphical_vor():
-    df_train = pd.read_csv('tests/data_for_tests/train_set_vor.csv')
-    df_test = pd.read_csv('tests/data_for_tests/test_set_vor.csv')
+    df_train = pd.read_csv(DATA_DIR / 'train_set_vor.csv')
+    df_test = pd.read_csv(DATA_DIR / 'test_set_vor.csv')
     feature_list = ['X0', 'Y0', 'Z0', 'X1', 'Y1', 'Z1', 'X2', 'Y2', 'Z2']
     X_train = df_train.loc[:, feature_list]
     X_test = df_test.loc[:, feature_list]
@@ -94,8 +97,8 @@ def test_graphical_vor():
 
 
 def test_prem_pred_int():
-    df_train = pd.read_csv('tests/data_for_tests/df_prem_pred_train.csv')
-    df_test = pd.read_csv('tests/data_for_tests/df_prem_pred_test.csv')
+    df_train = pd.read_csv(DATA_DIR / 'df_prem_pred_train.csv')
+    df_test = pd.read_csv(DATA_DIR / 'df_prem_pred_test.csv')
     feature_list = ['state', 'home_dwell_cov', 'home_pp_cov', 'pp_ratio']
     X_train = df_train.loc[:, feature_list]
     X_test = df_test.loc[:, feature_list]
@@ -132,8 +135,8 @@ def test_prem_pred_int():
 
 
 def test_prem_pred_str():
-    df_train = pd.read_csv('tests/data_for_tests/df_prem_pred_train.csv')
-    df_test = pd.read_csv('tests/data_for_tests/df_prem_pred_test.csv')
+    df_train = pd.read_csv(DATA_DIR / 'df_prem_pred_train.csv')
+    df_test = pd.read_csv(DATA_DIR / 'df_prem_pred_test.csv')
     feature_list = ['state', 'home_dwell_cov', 'home_pp_cov', 'pp_ratio']
     X_train = df_train.loc[:, feature_list]
     X_test = df_test.loc[:, feature_list]
@@ -174,8 +177,8 @@ def test_prem_pred_str():
 
 
 def test_prem_pred_3():
-    df_train = pd.read_csv('tests/data_for_tests/df_prem_pred_train.csv')
-    df_test = pd.read_csv('tests/data_for_tests/df_prem_pred_test.csv')
+    df_train = pd.read_csv(DATA_DIR / 'df_prem_pred_train.csv')
+    df_test = pd.read_csv(DATA_DIR / 'df_prem_pred_test.csv')
     feature_list = ['state', 'home_dwell_cov', 'home_pp_cov', 'pp_ratio']
     X_train = df_train.loc[:, feature_list]
     X_test = df_test.loc[:, feature_list]
@@ -213,7 +216,7 @@ def test_prem_pred_3():
 
 
 def test_ins_data_na():
-    df_ins = pd.read_csv('tests/data_for_tests/ins_data.csv')
+    df_ins = pd.read_csv(DATA_DIR / 'ins_data.csv')
     features_1a_stb = ['auto_premium', 'home_dwell_cov', 'state_abbrev']
     X_train_1a_stb = df_ins.loc[df_ins['fold_num_2'] >= 2, features_1a_stb]
     X_test_1a_stb = df_ins.loc[df_ins['fold_num_2'] == 0, features_1a_stb]
@@ -237,7 +240,7 @@ def test_ins_data_na():
 
 
 def test_ins_data_na_2():
-    df_ins = pd.read_csv('tests/data_for_tests/ins_data.csv')
+    df_ins = pd.read_csv(DATA_DIR / 'ins_data.csv')
     features_2_stb = ['auto_premium', 'homeown_premium', 'home_dwell_cov',
                       'home_pers_prop_cov', 'num_home_pol', 'yob_policyholder',
                       'min_vehicle_year', 'max_vehicle_year', 'num_vehicles',
@@ -275,7 +278,7 @@ def test_ins_data_na_2():
 
 
 def test_ins_data_na_3():
-    df_ins = pd.read_csv('tests/data_for_tests/ins_data.csv')
+    df_ins = pd.read_csv(DATA_DIR / 'ins_data.csv')
     features_2_stb = ['auto_premium', 'homeown_premium', 'home_dwell_cov',
                       'home_pers_prop_cov', 'num_home_pol',
                       'yob_policyholder', 'min_vehicle_year',
