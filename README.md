@@ -21,3 +21,29 @@ There are some explanatory videos on the [Numeristical Youtube Channel](https://
 Lucena, B. "Exploiting Categorical Structure with Tree-Based Methods. Proceedings of the Twenty Third International Conference on Artificial Intelligence and Statistics, PMLR 108:2949-2958, 2020. [http://proceedings.mlr.press/v108/lucena20a/lucena20a.pdf](http://proceedings.mlr.press/v108/lucena20a/lucena20a.pdf)
 
 Lucena, B. "StructureBoost: Efficient Gradient Boosting for Structured Categorical Variables." [https://arxiv.org/abs/2007.04446](https://arxiv.org/abs/2007.04446)
+
+## Development
+
+The compiled modules are generated from the Cython sources (`structureboost/*.pyx`) at build time, so a C compiler is needed to build from source.
+
+```bash
+pip install .            # build and install
+pytest                   # run the test suite against the installed package
+python -m build          # build an sdist and wheel into dist/
+```
+
+Run `pytest` rather than `python -m pytest`: the latter puts the repository root on the import path, so the uncompiled `structureboost/` source folder would shadow the installed package.
+
+### Releasing
+
+Releases are built and published by GitHub Actions (`.github/workflows/release.yml`); nothing is uploaded from a local machine.
+
+1. Update `__version__` in `structureboost/__init__.py` and merge to `master`.
+2. Tag the merged commit and push the tag:
+   ```bash
+   git tag v0.8.0
+   git push origin v0.8.0
+   ```
+3. The workflow checks that the tag matches `__version__`, builds and tests wheels for Linux, macOS and Windows (Python 3.10–3.14), uploads them to PyPI via trusted publishing, and creates a GitHub Release.
+
+To test the wheel builds without publishing, run the `release` workflow by hand from the Actions tab.

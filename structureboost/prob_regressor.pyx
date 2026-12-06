@@ -2,9 +2,9 @@
 # cython: language_level=3
 
 import warnings
-from prob_regr_unit import ProbRegressorUnit
-from pdf_discrete import average_densities
-from pdf_group import PdfGroup
+from .prob_regr_unit import ProbRegressorUnit
+from .pdf_discrete import average_densities
+from .pdf_group import PdfGroup
 import numpy as np
 import pandas as pd
 import ml_insights as mli

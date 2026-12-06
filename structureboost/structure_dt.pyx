@@ -2,7 +2,7 @@
 # cython: language_level=3
 
 """Decision Tree based on Discrete Graph structure"""
-import graphs
+from . import graphs
 import copy
 import random
 import warnings

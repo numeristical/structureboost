@@ -1,4 +1,4 @@
-import graphs
+from structureboost import graphs
 
 
 def test_US_graph_1():

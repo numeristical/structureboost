@@ -5,8 +5,8 @@
 import warnings
 import numpy as np
 import pandas as pd
-import structure_rfdt as strfdt
-import graphs
+from . import structure_rfdt as strfdt
+from . import graphs
 import random
 from libc.math cimport log as clog
 from libc.math cimport exp

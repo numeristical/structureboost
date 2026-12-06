@@ -1,7 +1,7 @@
 import numpy as np
 import structureboost as stb
-import coarsage
-import pdf_group as pdfg
+from structureboost import coarsage
+from structureboost import pdf_group as pdfg
 
 def test_update_densities_logprobs_1():
     densitymat = np.array([[1,1,1,1,1,1],[1.5,.5,1.5,.5,1.5,.5]])/6

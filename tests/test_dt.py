@@ -1,4 +1,4 @@
-import structure_dt as stdt
+from structureboost import structure_dt as stdt
 import numpy as np
 
 

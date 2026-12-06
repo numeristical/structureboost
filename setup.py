@@ -1,44 +1,42 @@
-"""Setup for the structureboost package."""
+"""Build configuration for the compiled extensions of structureboost.
 
-from setuptools import Extension, setup
-from Cython.Build import cythonize
+All project metadata lives in pyproject.toml; this file only declares the
+Cython extension modules, which are compiled from the .pyx sources at build
+time.
+"""
+
 import numpy
+from Cython.Build import cythonize
+from setuptools import Extension, setup
+
+MODULES = [
+    "graphs",
+    "structure_dt",
+    "structure_dt_multi",
+    "structure_gb",
+    "structure_gb_multi",
+    "pdf_discrete",
+    "pdf_group",
+    "pdf_set",
+    "pdf_conformal",
+    "prob_regr_unit",
+    "prob_regressor",
+    "coarsage",
+]
+
+extensions = [
+    Extension(
+        f"structureboost.{name}",
+        [f"structureboost/{name}.pyx"],
+        include_dirs=[numpy.get_include()],
+        define_macros=[("NPY_NO_DEPRECATED_API", "NPY_1_7_API_VERSION")],
+    )
+    for name in MODULES
+]
 
 setup(
-    ext_modules=[Extension("graphs",
-                                      ["structureboost/graphs.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("structure_dt",
-                                      ["structureboost/structure_dt.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("structure_gb",
-                                      ["structureboost/structure_gb.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("structure_gb_multi",
-                                      ["structureboost/structure_gb_multi.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("pdf_discrete",
-                                      ["structureboost/pdf_discrete.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("pdf_group",
-                                      ["structureboost/pdf_group.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("pdf_set",
-                                      ["structureboost/pdf_set.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("prob_regr_unit",
-                                      ["structureboost/prob_regr_unit.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("prob_regressor",
-                                      ["structureboost/prob_regressor.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("coarsage",
-                                      ["structureboost/coarsage.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("pdf_conformal",
-                                      ["structureboost/pdf_conformal.c"],
-                                      include_dirs=[numpy.get_include()]),
-                 Extension("structure_dt_multi",
-                                      ["structureboost/structure_dt_multi.c"],
-                                      include_dirs=[numpy.get_include()])],
+    ext_modules=cythonize(
+        extensions,
+        compiler_directives={"language_level": "3"},
+    ),
 )

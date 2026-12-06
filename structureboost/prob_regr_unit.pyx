@@ -3,9 +3,9 @@
 
 import numpy as np
 import pandas as pd
-from structure_gb_multi import StructureBoostMulti
-from pdf_discrete import PdfDiscrete, get_part, chain_partition
-from pdf_group import PdfGroup
+from .structure_gb_multi import StructureBoostMulti
+from .pdf_discrete import PdfDiscrete, get_part, chain_partition
+from .pdf_group import PdfGroup
 import warnings
 
 class ProbRegressorUnit(object):

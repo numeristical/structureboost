@@ -131,3 +131,7 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Cython-generated sources (built from .pyx at build time)
+structureboost/*.c
+structureboost/*.html

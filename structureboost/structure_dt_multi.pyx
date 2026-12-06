@@ -2,7 +2,7 @@
 # cython: language_level=3
 
 """Multiclass Decision Tree based on Discrete Graph structure"""
-import graphs
+from . import graphs
 import copy
 import random
 import warnings
@@ -11,8 +11,8 @@ import scipy as sp
 import pandas as pd
 from libc.math cimport log as clog
 from libc.math cimport isnan
-from structure_dt import StructureDecisionTree
-import structure_dt as stdt
+from .structure_dt import StructureDecisionTree
+from . import structure_dt as stdt
 cimport numpy as np
 np.import_array()
 cimport cython
