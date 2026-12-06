@@ -7,6 +7,67 @@ import random
 import warnings
 
 
+def ordered(items):
+    """The items of a set (or other iterable) as a list in a fixed order.
+
+    Sets of strings iterate in an order that depends on Python's per-process
+    hash seed, so a random choice or "first best" scan over such a set would
+    differ between runs even with a fixed random seed.  Sorting first makes
+    training reproducible.  Works for str/int vertices and for (nested)
+    frozensets of them, as produced by edge contraction and partitions.
+    """
+    items = list(items)
+    if not items:
+        return items
+    first = items[0]
+    if isinstance(first, (frozenset, set)):
+        if not any(isinstance(x, (frozenset, set)) for x in first):
+            try:  # fast path: sets of str (or of int), e.g. edges
+                return sorted(items, key=_sorted_tuple)
+            except TypeError:
+                pass
+        return sorted(items, key=_set_sort_key)
+    try:
+        return sorted(items)
+    except TypeError:  # mixed types, e.g. str and int vertices
+        return sorted(items, key=_scalar_sort_key)
+
+
+def ordered_partition(partition):
+    """The two sides of a two-way partition, in a fixed order.
+
+    The sides are disjoint, so the side holding the smallest member goes
+    first.  Cheaper than `ordered` on the pair of sets.
+    """
+    side_a, side_b = partition
+    try:
+        if min(side_b) < min(side_a):
+            return side_b, side_a
+        return side_a, side_b
+    except (TypeError, ValueError):  # mixed types, or an empty side
+        return tuple(ordered(partition))
+
+
+def _sorted_tuple(s):
+    return tuple(sorted(s))
+
+
+def _scalar_sort_key(v):
+    return (type(v).__name__, v)
+
+
+def _set_sort_key(s):
+    # (frozen)sets compare by inclusion, so sort them by their sorted members
+    for first in s:
+        if isinstance(first, (frozenset, set)):
+            return tuple(sorted([_set_sort_key(x) for x in s]))
+        break
+    try:
+        return tuple(sorted(s))
+    except TypeError:
+        return tuple(sorted(s, key=_scalar_sort_key))
+
+
 class graph_undirected(object):
     """Undirected graph represented by vertices and edges.
 
@@ -42,6 +103,27 @@ class graph_undirected(object):
         self.mc_partitions_max_size = 0
         self.vertex_to_neighbors_dict = {}
         self.vertex_to_edges_dict = {}
+        self._clear_ordered_caches()
+
+    def _clear_ordered_caches(self):
+        self._ordered_vertices = None
+        self._ordered_neighbors_dict = {}
+
+    def ordered_vertices(self):
+        """The vertices in a fixed order (see `ordered`), cached."""
+        # getattr: graphs pickled by older versions lack these attributes
+        if getattr(self, '_ordered_vertices', None) is None:
+            self._ordered_vertices = ordered(self.vertices)
+        return self._ordered_vertices
+
+    def ordered_neighbors(self, vertex):
+        """The neighbors of a vertex in a fixed order, cached."""
+        if getattr(self, '_ordered_neighbors_dict', None) is None:
+            self._ordered_neighbors_dict = {}
+        if vertex not in self._ordered_neighbors_dict:
+            self._ordered_neighbors_dict[vertex] = ordered(
+                                            self.adjacent_vertices(vertex))
+        return self._ordered_neighbors_dict[vertex]
 
     def precompute_neighbors(self):
         """Computes and caches neighboring edges and vertices
@@ -91,7 +173,8 @@ class graph_undirected(object):
 
     def random_neighbor(self, vertex):
         neighbors = self.adjacent_vertices(vertex)
-        rand_neighbor = tuple(neighbors)[int(len(neighbors)*random.random())]
+        rand_neighbor = self.ordered_neighbors(vertex)[
+                                    int(len(neighbors)*random.random())]
         return rand_neighbor
 
     def vertex_degree(self, target_vertex):
@@ -145,7 +228,8 @@ class graph_undirected(object):
         root_dist_dict = {}
         num_vertices = len(self.vertices)
         if root_vertex is None:
-            start_vertex = tuple(self.vertices)[int(num_vertices*random.random())]
+            start_vertex = self.ordered_vertices()[
+                                    int(num_vertices*random.random())]
         else:
             start_vertex = root_vertex
         root_dist_dict[start_vertex] = 0
@@ -176,9 +260,10 @@ class graph_undirected(object):
         included_vertices = set([start_vertex])
         edge_set = set()
         while len(included_vertices) < num_vertices:
-            out_vertices = self.vertices - included_vertices
-            out_vertex = tuple(out_vertices)[int(len(out_vertices) *
-                                             random.random())]
+            out_vertices = [v for v in self.ordered_vertices()
+                            if v not in included_vertices]
+            out_vertex = out_vertices[int(len(out_vertices) *
+                                          random.random())]
             branch = self.get_loop_erased_walk(out_vertex, included_vertices)
             branch_len = len(branch)
             endpt_dist = root_dist_dict[branch[branch_len-1]]
@@ -192,7 +277,7 @@ class graph_undirected(object):
 
     def get_random_spanning_tree(self, start_vertex=-100, max_edges=-1):
         if (start_vertex == (-100)):
-            start_vertex = random.choice(tuple(self.vertices))
+            start_vertex = random.choice(self.ordered_vertices())
         branch_vert_set = set()
         used_vert_set = set()
         new_edge_set = set()
@@ -201,14 +286,14 @@ class graph_undirected(object):
         if max_edges == -1:
             max_edges = (len(self.vertices) - 1)
         while len(new_edge_set) < max_edges:
-            next_vertex = random.choice(tuple(branch_vert_set))
+            next_vertex = random.choice(ordered(branch_vert_set))
             out_neighbor_set = self.adjacent_vertices(next_vertex)
             eligible_set = out_neighbor_set - used_vert_set
             if len(eligible_set) == 0:
                 branch_vert_set.remove(next_vertex)
                 continue
             else:
-                next_neighbor = random.choice(tuple(eligible_set))
+                next_neighbor = random.choice(ordered(eligible_set))
                 new_edge_set.add(frozenset([next_vertex, next_neighbor]))
                 branch_vert_set.add(next_neighbor)
                 used_vert_set.add(next_neighbor)
@@ -349,7 +434,7 @@ class graph_undirected(object):
                 print('num conn set of comp_size<={} with disconn compls= {}'
                       .format(comp_size, np.sum(num_conn_sets_bad_list)))
 
-        self.mc_partitions = list(set([frozenset([conn_set,
+        self.mc_partitions = ordered(set([frozenset([conn_set,
                                        frozenset(self.vertices - conn_set)])
                                        for templist in conn_sets_good_by_size
                                        for conn_set in templist]))
@@ -373,8 +458,8 @@ class graph_undirected(object):
                      for edge in self.edges}
         new_graph = graph_undirected(new_edges, new_vertices)
         while (len(new_graph.vertices) > max_size_after_contraction):
-            rand_vertex = random.choice(tuple(new_graph.vertices))
-            rand_neighbor = random.choice(tuple(
+            rand_vertex = random.choice(ordered(new_graph.vertices))
+            rand_neighbor = random.choice(ordered(
                                     new_graph.adjacent_vertices(rand_vertex)))
             new_graph = contract_edge_intset(new_graph,
                                              [rand_vertex, rand_neighbor])
@@ -394,12 +479,13 @@ class graph_undirected(object):
 
 def random_contraction(graph, target_size, method='random_edge',sep='_|_'):
     new_graph = graph_undirected(graph.edges, graph.vertices)
+    edge_list = ordered(new_graph.edges) if method == 'random_edge' else None
     while (len(new_graph.vertices) > target_size):
         if method == 'random_vertex':
-            vertex_list = list(new_graph.vertices)
+            vertex_list = ordered(new_graph.vertices)
             rand_vertex = vertex_list[random.randint(
                                         0, len(vertex_list)-1)]
-            vert_neigh_list = list(new_graph.adjacent_vertices(
+            vert_neigh_list = ordered(new_graph.adjacent_vertices(
                                                 rand_vertex))
             rand_neighbor = vert_neigh_list[random.randint(
                                             0, len(vert_neigh_list)-1)]
@@ -407,10 +493,14 @@ def random_contraction(graph, target_size, method='random_edge',sep='_|_'):
                                                  rand_neighbor],
                                                 sep_str=sep)
         elif method == 'random_edge':
-            edge_list = list(new_graph.edges)
             rand_edge = edge_list[random.randint(0, len(edge_list)-1)]
             new_graph = new_graph.contract_edge(rand_edge,
                                                 sep_str=sep)
+            # keep the edge list in a fixed order without re-sorting it:
+            # surviving edges keep their place, new ones (at the contracted
+            # vertex) go at the end in sorted order
+            edge_list = [e for e in edge_list if e in new_graph.edges]
+            edge_list += ordered(new_graph.edges.difference(edge_list))
         else:
             raise Exception("unknown edge selection method")
     return(new_graph)
@@ -424,13 +514,13 @@ def random_contraction_intset(graph, target_size, method='random_vertex'):
     new_graph = graph_undirected(new_edges, new_vertices)
     while (len(new_graph.vertices) > target_size):
         if method=='random_vertex':
-            rand_vertex = random.choice(tuple(new_graph.vertices))
-            rand_neighbor = random.choice(tuple(
+            rand_vertex = random.choice(ordered(new_graph.vertices))
+            rand_neighbor = random.choice(ordered(
                                     new_graph.adjacent_vertices(rand_vertex)))
             new_graph = contract_edge_intset(new_graph,
                                              [rand_vertex, rand_neighbor])
         elif method=='random_edge':
-            rand_edge = random.choice(tuple(new_graph.edges))
+            rand_edge = random.choice(ordered(new_graph.edges))
             new_graph = contract_edge_intset(new_graph,
                                              rand_edge)
     return new_graph
@@ -446,7 +536,8 @@ def get_random_partition_contract_intset(graph,
     new_graph = random_contraction_intset(
                         graph = graph_undirected(new_edges, new_vertices),
                         target_size = part_size)
-    return([list(frozenset().union(*list(vl))) for vl in new_graph.vertices])
+    return([ordered(frozenset().union(*list(vl)))
+            for vl in ordered(new_graph.vertices)])
 
 
 
@@ -554,7 +645,7 @@ def is_connected(graph):
 
 def num_connected_comp(graph):
     """Returns the number of connected components in a graph."""
-    initial_vertex = list(graph.vertices)[0]
+    initial_vertex = ordered(graph.vertices)[0]
     visited_vertices = [initial_vertex]
     unexplored_vertices = list(graph.adjacent_vertices(initial_vertex)).copy()
     while unexplored_vertices:
@@ -578,7 +669,7 @@ def connected_comp_list(graph):
 
     Given a graph, it will output a list of graphs where each entry
     is a maximal connected subgraph of the original graph."""
-    initial_vertex = list(graph.vertices)[0]
+    initial_vertex = ordered(graph.vertices)[0]
     visited_vertices = [initial_vertex]
     unexplored_vertices = list(graph.adjacent_vertices(initial_vertex)).copy()
     while unexplored_vertices:
@@ -604,10 +695,14 @@ def connected_comp_list(graph):
 
 def get_random_partition_st(my_graph, part_size):
     st, extra = my_graph.get_uniform_random_spanning_tree()
-    edges_to_remove = np.random.choice(list(st.edges), size=part_size-1, replace=False)
-    st.edges = st.edges - set(edges_to_remove)
+    st_edges = ordered(st.edges)
+    remove_idx = np.random.choice(len(st_edges), size=part_size-1, replace=False)
+    st.edges = st.edges - {st_edges[i] for i in remove_idx}
+    st.vertex_to_neighbors_dict = {}
+    st.vertex_to_edges_dict = {}
+    st._clear_ordered_caches()
     part = connected_comp_list(st)
-    return([list(a.vertices) for a in part])
+    return([ordered(a.vertices) for a in part])
 
 def get_all_distances_from_vertex(graph, start_vertex):
     vertex_path_dist_dict = set()
