@@ -1,4 +1,3 @@
-# cython: profile=True
 # cython: language_level=3
 
 """Undirected graph package to represent categorical structure"""

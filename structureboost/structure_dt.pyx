@@ -1,4 +1,3 @@
-# cython: profile=True
 # cython: language_level=3
 
 """Decision Tree based on Discrete Graph structure"""

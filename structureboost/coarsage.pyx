@@ -1,4 +1,3 @@
-# cython: profile=True
 # cython: language_level=3
 
 from .structure_gb_multi import StructureBoostMulti, get_one_hot_mat, c_crps_disc_link_der_12_vec_sp
@@ -792,27 +791,93 @@ def update_densities_to_logprobs(np.ndarray[double, ndim=2] densitymat,
             delta_ptr+=1
     return(fine_logprobmat)
 
+def tensor_result_sum_fine(coarse_pred, bv_mat, fine_binpts, double lr):
+    """Sums the trees' coarse-bin predictions onto the fine grid.
+
+    For each row r and fine bin f, returns
+    ``lr * sum_i coarse_pred[r, i, c_i(f)]``, where c_i(f) is the coarse bin
+    of tree i (bin edges ``bv_mat[i]``) that contains fine bin f. The fine
+    grid ``fine_binpts`` is expected to contain every tree's bin edges.
+    Fine bins below a tree's first edge use its first bin; fine bins above
+    its last edge use its last bin.
+
+    Parameters
+    ----------
+    coarse_pred : array, shape (num_rows, num_trees, num_coarse_bins)
+    bv_mat : array, shape (>= num_trees, num_coarse_bins + 1)
+    fine_binpts : array, shape (num_fine_bins + 1,)
+    lr : learning rate
+
+    Returns
+    -------
+    array, shape (num_rows, num_fine_bins)
+    """
+    return _tensor_result_sum_fine(
+        np.ascontiguousarray(coarse_pred, dtype=np.float64),
+        np.ascontiguousarray(bv_mat, dtype=np.float64),
+        np.ascontiguousarray(fine_binpts, dtype=np.float64), lr)
+
+
 @cython.boundscheck(False)  # Deactivate bounds checking
 @cython.wraparound(False)   # Deactivate negative indexing.
-def tensor_result_sum_fine(np.ndarray[double, ndim=3] coarse_pred,
-                           np.ndarray[double, ndim=2] bv_mat,
-                           np.ndarray[double] fine_binpts, double lr):
+cdef _tensor_result_sum_fine(double[:, :, ::1] coarse_pred,
+                             double[:, ::1] bv_mat,
+                             double[::1] fine_binpts, double lr):
+    # A tree's contribution is constant across all the fine bins inside one
+    # of its coarse bins, so rather than re-adding every tree at every fine
+    # bin (rows x trees x fine bins), keep a running sum per row and update
+    # it only where some tree moves on to its next coarse bin
+    # (rows x (fine bins + trees x coarse bins)). Rows are the outer loop so
+    # each row's inputs and outputs are read and written contiguously.
+    cdef Py_ssize_t num_rows = coarse_pred.shape[0]
+    cdef Py_ssize_t nt = coarse_pred.shape[1]
+    cdef Py_ssize_t num_cb = coarse_pred.shape[2]
+    cdef Py_ssize_t num_fi = fine_binpts.shape[0] - 1
+    cdef Py_ssize_t f, i, r, e, t, c
+    cdef Py_ssize_t num_ev = 0
+    cdef double s
 
-    cdef long num_rows = coarse_pred.shape[0]
-    cdef long nt = coarse_pred.shape[1]
-    cdef long num_fi = fine_binpts.shape[0]-1
-    cdef np.ndarray[double, ndim=2] outmat = np.zeros((num_rows,num_fi))
-    cdef long fi_ptr = 0
-    cdef np.ndarray[np.int32_t] coarse_ptr_arr = np.zeros(nt, dtype=np.int32)
-    cdef long row_ptr = 0
+    if bv_mat.shape[0] < nt:
+        raise ValueError("bv_mat has fewer rows than coarse_pred has trees")
+    # last usable coarse bin of each tree
+    cdef Py_ssize_t last_bin = min(bv_mat.shape[1] - 1, num_cb) - 1
 
-    for fi_ptr in range(num_fi):
+    out_np = np.empty((num_rows, max(num_fi, 0)))
+    cdef double[:, ::1] out = out_np
+    if num_rows == 0 or num_fi <= 0 or nt == 0:
+        out_np[:] = 0.0
+        return out_np
+
+    # 1. Walk the fine grid once (independent of the rows) and record each
+    #    point where a tree moves to its next coarse bin. Recorded in order
+    #    of fine bin, so step 2 can consume them sequentially.
+    cdef Py_ssize_t[::1] ptr = np.zeros(nt, dtype=np.intp)
+    cdef Py_ssize_t[::1] ev_fine = np.empty(nt * (last_bin + 1), dtype=np.intp)
+    cdef Py_ssize_t[::1] ev_tree = np.empty(nt * (last_bin + 1), dtype=np.intp)
+    cdef Py_ssize_t[::1] ev_bin = np.empty(nt * (last_bin + 1), dtype=np.intp)
+    for f in range(num_fi - 1):
         for i in range(nt):
-            for row_ptr in range(num_rows):
-                outmat[row_ptr, fi_ptr] += coarse_pred[row_ptr, i, coarse_ptr_arr[i]] * lr
-            if fine_binpts[fi_ptr+1] >= bv_mat[i,coarse_ptr_arr[i]+1]:
-                coarse_ptr_arr[i]+=1
-    return(outmat)
+            if ptr[i] < last_bin and fine_binpts[f + 1] >= bv_mat[i, ptr[i] + 1]:
+                ptr[i] += 1
+                ev_fine[num_ev] = f + 1
+                ev_tree[num_ev] = i
+                ev_bin[num_ev] = ptr[i]
+                num_ev += 1
+
+    # 2. One pass per row, updating the running sum at each recorded change.
+    for r in range(num_rows):
+        s = 0.0
+        for i in range(nt):
+            s += coarse_pred[r, i, 0]
+        e = 0
+        for f in range(num_fi):
+            while e < num_ev and ev_fine[e] == f:
+                t = ev_tree[e]
+                c = ev_bin[e]
+                s += coarse_pred[r, t, c] - coarse_pred[r, t, c - 1]
+                e += 1
+            out[r, f] = lr * s
+    return out_np
 
 # @cython.boundscheck(False)  # Deactivate bounds checking
 # @cython.wraparound(False)   # Deactivate negative indexing.
