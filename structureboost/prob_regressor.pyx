@@ -7,7 +7,7 @@ from .pdf_discrete import average_densities
 from .pdf_group import PdfGroup
 import numpy as np
 import pandas as pd
-import ml_insights as mli
+from splinecalib import SplineCalib
 from joblib import Parallel, delayed
 
 
@@ -218,7 +218,7 @@ class PrestoBoost(object):
         if fit_calibrators:
             self.calibrator_list=[]
             for i in range(self.num_forests):
-                self.calibrator_list.append(mli.SplineCalib(unity_prior=True, 
+                self.calibrator_list.append(SplineCalib(unity_prior=True, 
                     unity_prior_weight=calib_pw))
 
 

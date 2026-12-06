@@ -7,7 +7,6 @@ from .pdf_group import PdfGroup
 from .pdf_set import PdfSet
 import numpy as np
 import pandas as pd
-import ml_insights as mli
 
 class PdfConformalizer(object):
 
