@@ -84,7 +84,8 @@ def test_predict_options_seattle():
                      np.allclose(preds2, preds3) and
                      np.allclose(preds3, preds4))
     mse = np.sqrt(np.mean((preds1-y_test)**2))
-    perf_cond = (mse<167000) and (mse>160000)
+    # 0.8.0 (stable span-tree vertex order) gives RMSE ~167,031
+    perf_cond = (mse<168000) and (mse>160000)
     assert(equality_cond and perf_cond)
 
 
