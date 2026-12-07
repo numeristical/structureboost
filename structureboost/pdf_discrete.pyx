@@ -296,25 +296,34 @@ def crps_interval_right(cdf_left, density, interval_width):
     return(term1+term2+term3)
 
 def crps_single_pt(test_val, pdf):
-    """Returns the CRPS (Continuous Ranked Probability Score) between an actual value and predicted distribution."""
+    """Returns the CRPS (Continuous Ranked Probability Score) between an actual value and predicted distribution.
+
+    CRPS = integral of (F(x) - 1{x >= test_val})^2 dx, where F is the
+    (piecewise linear) cdf of `pdf`.  Outside the support F is 0 or 1, so
+    a test value beyond the bins adds its distance to the nearest bin edge.
+    """
     # First handles cases where test_val not in support of distribution
     if (test_val<=pdf.binvec[0]):
-        test_val_loc=-1
-        pdf1=pdf
+        # every interval lies to the right of test_val; from test_val to the
+        # first bin point the integrand is (0-1)^2 = 1
+        test_val_loc = 0
+        pdf1 = pdf
+        curr_sum = pdf.binvec[0]-test_val
     elif (test_val>=pdf.binvec[-1]):
+        # every interval lies to the left; from the last bin point to
+        # test_val the integrand is (1-0)^2 = 1
         test_val_loc = len(pdf.binvec)-1
-        pdf1=pdf
+        pdf1 = pdf
+        curr_sum = test_val-pdf.binvec[-1]
     else:
         pdf1 = pdf.add_binpts([test_val])
         test_val_loc = np.where(pdf1.binvec==test_val)[0][0]
-    curr_sum=0
-    if test_val_loc>0:
-        # Add up components where the interval lies to the left of test_val
-        for i in range(test_val_loc):
-            curr_sum+=crps_interval_left(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
-    if test_val_loc<(len(pdf1.binvec)-1):
-        # Add up components where the interval lies to the right of test_val
-        for i in range(test_val_loc,len(pdf1.binvec)-1):
-            curr_sum+=crps_interval_right(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
+        curr_sum = 0
+    # Intervals to the left of test_val
+    for i in range(test_val_loc):
+        curr_sum+=crps_interval_left(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
+    # Intervals to the right of test_val
+    for i in range(test_val_loc,len(pdf1.binvec)-1):
+        curr_sum+=crps_interval_right(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
     return(curr_sum)
 
