@@ -543,30 +543,41 @@ def predict_with_tensor_c_mc(np.ndarray[double, ndim=3] dtm_float,
 def c_crps_disc_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
                          double[:,:] exp_phi_pred,
                          double[:] bin_midpts):
+    """Gradient of the discrete CRPS with respect to the logits.
+
+    The distribution is point masses at `bin_midpts` with probabilities
+    p = softmax(logits) (`exp_phi_pred`, rows summing to 1), and the target
+    is the midpoint of bin `y_true`.  With D[i,j] = |x_i - x_j|,
+
+        CRPS = sum_i p_i D[i,y] - 1/2 sum_ij p_i p_j D[i,j]
+        dCRPS/dp_i = g_i = D[i,y] - (D p)_i
+        dCRPS/dlogit_k = p_k (g_k - sum_i p_i g_i)    (softmax chain rule)
+
+    Columns m..2m-1 hold |gradient|, a positive stand-in for the Hessian
+    (CRPS is not convex in the logits).
+    """
     cdef long N = len(y_true)
     cdef long m = exp_phi_pred.shape[1]
     cdef double[:,:] gh = np.empty((N,m+m))
     cdef double[:,:] dist_mat = np.empty((m,m))
+    cdef double[:] g = np.empty(m)
     cdef long i,j,l
-    cdef double yt, crps_der, expmae_der, expdiff_der
+    cdef double Dp_i, g_mean
 
     for i in range(m):
         for j in range(m):
             dist_mat[i,j] = fabs(bin_midpts[i]-bin_midpts[j])
 
     for l in range(N):
-        # yt = bin_midpts[y_true[l]]
-        crps_der = 0
-        expmae_der = 0
-        expdiff_der = 0
+        g_mean = 0
         for i in range(m):
-            expmae_der = dist_mat[i,y_true[l]]*exp_phi_pred[l,i]
-            expdiff_der = 0
+            Dp_i = 0
             for j in range(m):
-                expdiff_der += dist_mat[i,j]*exp_phi_pred[l,j]
-            expdiff_der = expdiff_der
-            # print(expmae_der, expdiff_der, expdiff_der*exp_phi_pred[l,i])
-            gh[l,i] = expmae_der - expdiff_der*exp_phi_pred[l,i]
+                Dp_i += dist_mat[i,j]*exp_phi_pred[l,j]
+            g[i] = dist_mat[i,y_true[l]] - Dp_i
+            g_mean += exp_phi_pred[l,i]*g[i]
+        for i in range(m):
+            gh[l,i] = exp_phi_pred[l,i]*(g[i] - g_mean)
             gh[l,i+m] = fabs(gh[l,i])
     return(np.asarray(gh))
 
