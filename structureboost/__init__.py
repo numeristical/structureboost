@@ -14,5 +14,5 @@ from .pdf_set import PdfSet
 from .pdf_conformal import PdfConformalizer
 from .utils import get_basic_config, apply_defaults, default_config_dict, ice_plot, log_loss
 
-__version__ = '0.8.0'
+__version__ = '0.9.0'
 
