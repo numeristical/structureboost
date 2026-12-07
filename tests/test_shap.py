@@ -112,18 +112,18 @@ def test_categ_shap1():
     stboost_CA.fit(X_train, y_train)
 
     sv = np.round(stboost_CA.predict_shap(X_test.iloc[:10,:].astype(float)), decimals=3)
-    # Values from 0.8.0, where span-tree vertices are ordered with a stable
-    # sort; earlier values depended on numpy's platform-specific tie order.
-    resmat = np.array([[ 0.377, -0.681, -1.631],
-       [ 0.064,  0.554, -1.631],
-       [ 0.045, -0.674, -1.631],
-       [ 0.368, -0.127, -1.631],
-       [ 0.119,  0.402, -1.631],
-       [ 0.079,  0.584, -1.631],
-       [ 0.073,  0.586, -1.631],
-       [ 0.058,  0.626, -1.631],
-       [ 0.065,  0.625, -1.631],
-       [-0.026,  0.356, -1.631]])
+    # Values since graph training stopped depending on set (hash) order;
+    # 0.8.0 had already made span-tree tie order platform-independent.
+    resmat = np.array([[ 0.401, -0.687, -1.631],
+       [ 0.076,  0.569, -1.631],
+       [ 0.010, -0.667, -1.631],
+       [ 0.343, -0.180, -1.631],
+       [ 0.131,  0.413, -1.631],
+       [ 0.090,  0.590, -1.631],
+       [ 0.077,  0.596, -1.631],
+       [ 0.068,  0.625, -1.631],
+       [ 0.043,  0.620, -1.631],
+       [-0.016,  0.362, -1.631]])
     assert(np.allclose(sv, resmat, atol=.01, rtol=.01))
 
 

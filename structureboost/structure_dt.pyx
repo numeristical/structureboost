@@ -499,9 +499,8 @@ class StructureDecisionTree(object):
 
         # Loop within values of each feature
         for partition in splits_to_eval:
-            curr_partition = list(partition)
-            left_split = curr_partition[0]
-            right_split = curr_partition[1]
+            # fixed order: which side is "left" must not depend on set order
+            left_split, right_split = graphs.ordered_partition(partition)
             if is_integer_valued:
                 fs_array = np.fromiter(left_split, np.int32,
                                        len(left_split))
@@ -652,7 +651,10 @@ class StructureDecisionTree(object):
         for i in range(num_spanning_trees):
             g_h_accum_array = g_h_val_arr.copy()
             curr_span_tree, drd = feature_graph.get_uniform_random_spanning_tree()
-            root_dist_list = [(a, b) for a, b in drd.items()]
+            # fixed vertex order, so ties in distance break the same way in
+            # every run (dict order follows set order, which for strings
+            # depends on the per-process hash seed)
+            root_dist_list = [(v, drd[v]) for v in graphs.ordered(drd)]
             vertex_arr = np.array([x[0] for x in root_dist_list])
             dist_arr = np.array([x[1] for x in root_dist_list])
             # stable sort: vertices at equal distance keep a fixed order on every
@@ -749,7 +751,7 @@ class StructureDecisionTree(object):
         if len(pd.unique(feature_vec_node)) <= 1:
             return(best_split_of_feat)
         g_h_sum = np.sum(g_h_train_node, axis=0)
-        feature_vals = list(feature_graph.vertices)
+        feature_vals = graphs.ordered(feature_graph.vertices)
 
         # Loop within values of each feature
         for feat_val in feature_vals:
