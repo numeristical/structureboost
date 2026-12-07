@@ -13,6 +13,7 @@ import random
 
 from libc.math cimport log as clog
 from libc.math cimport exp
+from libc.math cimport fabs
 cimport numpy as np
 np.import_array()
 cimport cython
@@ -789,18 +790,21 @@ def _mse_der_2(y_true, y_pred, eps=1e-15):
     return(2*np.ones(len(y_pred)))
 
 
+def _sigmoid(z_pred):
+    # 1/(1+exp(-z)), written so that exp never overflows
+    e = np.exp(-np.abs(z_pred))
+    return np.where(z_pred >= 0, 1/(1+e), e/(1+e))
+
+
 def _entropy_link_der_1(y_true, z_pred, eps=1e-15):
-    return(-y_true*(1/(1+np.exp(z_pred))) + (1-y_true) *
-           (1/(1+np.exp(-z_pred))))
+    return(_sigmoid(z_pred) - y_true)
 
 
 def _entropy_link_der_2(y_true, z_pred, eps=1e-15):
-    z_pred_exp = np.exp(z_pred)
-    minus_z_pred_exp = np.exp(-z_pred)
-    denom_1 = (1+z_pred_exp)*(1+z_pred_exp)
-    denom_2 = (1+minus_z_pred_exp)*(1+minus_z_pred_exp)
-    return(y_true*(z_pred_exp/denom_1) +
-           (1-y_true) * (minus_z_pred_exp/denom_2))
+    # sigma(z)(1-sigma(z)) = e/(1+e)^2 with e = exp(-|z|), which never
+    # overflows (the y_true terms of the loss share this second derivative)
+    e = np.exp(-np.abs(z_pred))
+    return(e/((1+e)*(1+e)))
 
 
 def my_log_loss(y_true, y_pred, eps=1e-16):
@@ -839,15 +843,19 @@ def randomize_node_na_dir_weighted(curr_node):
 @cython.cdivision(True)
 def c_entropy_link_der_1(np.ndarray[double] y_true,
                          np.ndarray[double] z_pred):
-    cdef int N = y_true.shape[0]
+    """d/dz of the log loss with logit z: sigmoid(z) - y."""
+    cdef long N = y_true.shape[0]
     cdef double[:] Y = np.zeros(N)
-    cdef double denom1, denom2
+    cdef double e
     cdef long i
 
     for i in range(N):
-        denom_1 = 1+exp(z_pred[i])
-        denom_2 = 1+exp(-z_pred[i])
-        Y[i] = (-y_true[i]*(1/denom_1) + (1-y_true[i]) * (1/denom_2))
+        # e = exp(-|z|) never overflows
+        e = exp(-fabs(z_pred[i]))
+        if z_pred[i] >= 0:
+            Y[i] = 1/(1+e) - y_true[i]
+        else:
+            Y[i] = e/(1+e) - y_true[i]
     return Y
 
 
@@ -857,18 +865,17 @@ def c_entropy_link_der_1(np.ndarray[double] y_true,
 @cython.cdivision(True)
 def c_entropy_link_der_2(np.ndarray[double] y_true,
                          np.ndarray[double] z_pred):
-    cdef int N = y_true.shape[0]
+    """d2/dz2 of the log loss: sigmoid(z)(1 - sigmoid(z)), for any y."""
+    cdef long N = y_true.shape[0]
     cdef double[:] Y = np.zeros(N)
-    cdef double z_pred_exp, minus_z_pred_exp, denom1, denom2
+    cdef double e
     cdef long i
 
     for i in range(N):
-        z_pred_exp = exp(z_pred[i])
-        minus_z_pred_exp = exp(-z_pred[i])
-        denom_1 = (1+z_pred_exp)*(1+z_pred_exp)
-        denom_2 = (1+minus_z_pred_exp)*(1+minus_z_pred_exp)
-        Y[i] = (y_true[i]*(z_pred_exp/denom_1) + (1-y_true[i]) *
-                          (minus_z_pred_exp/denom_2))
+        # = e/(1+e)^2 with e = exp(-|z|); the previous form
+        # exp(z)/(1+exp(z))^2 gave inf/inf = nan for |z| > ~709
+        e = exp(-fabs(z_pred[i]))
+        Y[i] = e/((1+e)*(1+e))
     return Y
 
 
