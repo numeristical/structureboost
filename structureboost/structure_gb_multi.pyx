@@ -616,7 +616,6 @@ def c_str_entropy_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
                                  np.int32_t[:,:,:] rp_tensor):
     cdef long N = len(y_true)
     cdef long m = exp_phi_pred.shape[1]
-    cdef long ind = 0
     cdef long qqq, xyz
     cdef long yval = 0
     cdef double curr_wt
@@ -628,7 +627,7 @@ def c_str_entropy_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
     cdef double jt, jk
 
     for qqq in range(num_part):
-        curr_wt = weight_vec[ind]
+        curr_wt = weight_vec[qqq]
         for i in range(N):
             xyz=0
             # get y_true value from y_true onehot (passed in)
