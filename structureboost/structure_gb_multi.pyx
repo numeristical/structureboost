@@ -1,4 +1,3 @@
-# cython: profile=True
 # cython: language_level=3
 
 """Multi-class Structured Gradient Boosting using graphs"""
