@@ -624,7 +624,7 @@ def c_str_entropy_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
     cdef double set_sum = 0
     cdef long num_part = rp_tensor.shape[0]
     cdef long i,j,k,t
-    cdef double jt, jk
+    cdef double jk
 
     for qqq in range(num_part):
         curr_wt = weight_vec[qqq]
@@ -639,18 +639,21 @@ def c_str_entropy_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
                 if (rp_tensor[qqq,xyz,t]==1):
                     set_sum+=exp_phi_pred[i,t]
             for j in range(m):
-                jt = (exp_phi_pred[i,j]/set_sum)
                 jk = (exp_phi_pred[i,j]/exp_phi_sum_vec[i])
                 # if j in set containing y_true
                 if (rp_tensor[qqq,xyz,j]==1):
                     #Y[i,j]+= value when j in T * weight
                     Y[i,j]+=(-curr_wt * (exp_phi_pred[i,j]*(exp_phi_sum_vec[i]-set_sum)/
                                         (set_sum*exp_phi_sum_vec[i])))
-                    Y[i,j+m]+=(curr_wt * (jt-jk+jk*jk-jt*jt))
                 else:
                     #Y[i,j]+= value when j not in T * weight
                     Y[i,j]+=curr_wt * exp_phi_pred[i,j]/exp_phi_sum_vec[i]
-                    Y[i,j+m]+=(-curr_wt * (-jk+jk*jk))
+                # Hessian: jk(1-jk), the second derivative of the
+                # log-sum-exp over all classes.  The loss -log P(T) is that
+                # minus a log-sum-exp over T, so its true second derivative
+                # jk(1-jk) - 1{j in T} jt(1-jt) (jt = p_j/P(T)) can be
+                # negative; jk(1-jk) is a positive upper bound.
+                Y[i,j+m]+=curr_wt * jk*(1-jk)
     return np.asarray(Y)
 
 

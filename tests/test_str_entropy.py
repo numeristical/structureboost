@@ -54,3 +54,27 @@ def test_str_entropy_gradient_matches_finite_differences(weights, seed):
         np.testing.assert_allclose(gh[r, :m],
                                    finite_diff_grad(phi[r], y[r], weights),
                                    rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize("weights", [[.2, .2, .2], [.5, .1, .3]])
+@pytest.mark.parametrize("seed", range(3))
+def test_str_entropy_hessian_is_positive_upper_bound(weights, seed):
+    # The Hessian columns hold sum_q w_q p_j (1 - p_j): positive, and an
+    # upper bound on the true second derivative, which can be negative.
+    rng = np.random.default_rng(seed)
+    m, n = 6, 8
+    weights = np.array(weights, dtype=float)
+    phi = rng.normal(scale=1.5, size=(n, m))
+    y = rng.integers(m, size=n).astype(np.int32)
+    e = np.exp(phi)
+    p = e / e.sum(axis=1, keepdims=True)
+    gh = c_str_entropy_link_der_12_vec_sp(y, e, e.sum(axis=1), weights,
+                                          make_rpt(PARTITIONS, m))
+    np.testing.assert_allclose(gh[:, m:], weights.sum() * p * (1 - p),
+                               rtol=1e-12)
+    h = 1e-4
+    for r in range(n):
+        loss = lambda f: str_entropy_loss(f, y[r], PARTITIONS, weights)
+        true_h = np.array([(loss(phi[r] + h * d) - 2 * loss(phi[r])
+                            + loss(phi[r] - h * d)) / h**2 for d in np.eye(m)])
+        assert np.all(gh[r, m:] >= true_h - 1e-6)
