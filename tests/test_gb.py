@@ -236,9 +236,7 @@ def test_ins_data_na():
 
     pred_probs_1a_stb = stboost_def.predict(X_test_1a_stb)
     loss_val = stb.log_loss(y_test, pred_probs_1a_stb)
-    # Training depends on the per-process string-hash order (graph sets), so
-    # the loss varies by about +-0.002 between runs; allow some margin.
-    assert ((loss_val < .277) and (loss_val > .268))
+    assert ((loss_val < .274) and (loss_val > .270))
 
 
 def test_ins_data_na_2():
