@@ -1,7 +1,7 @@
 # cython: language_level=3
 
 import numpy as np
-from .pdf_discrete import PdfDiscrete
+from .pdf_discrete import PdfDiscrete, crps_rows
 import warnings
 
 cimport numpy as np
@@ -91,54 +91,85 @@ class PdfGroup(object):
         else:
             return(self.pdf_list[arg])
 
-    def log_loss(self, y_test, eps=1e-16):
-        """Computes the log-loss (Negative log likelihood) based on prob density."""
-        if type(y_test)!= np.ndarray:
-            y_test = np.array(y_test)
-        if self.densitymat.shape[0]!=len(y_test):
-            warnings.warn("Length of y_test != number of pdfs")
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        density_vals = np.array(
-            [pdf.density([y_test[i]]) for i,pdf in enumerate(self.pdf_list)])
-        density_vals = np.maximum(density_vals, eps)
-        return(-np.mean(np.log(density_vals)))
+    def _check_y(self, y_test):
+        y_test = np.asarray(y_test, dtype=float).reshape(-1)
+        if len(y_test) != self.probmat.shape[0]:
+            raise ValueError(f"got {len(y_test)} values for "
+                             f"{self.probmat.shape[0]} distributions")
+        return y_test
 
-    def crps_mean(self, y_test, eps=1e-16):
-        """Computes the log-loss (Negative log likelihood) based on prob density."""
-        if type(y_test)!= np.ndarray:
-            y_test = np.array(y_test)
-        if self.densitymat.shape[0]!=len(y_test):
-            warnings.warn("Length of y_test != number of pdfs")
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        crps_vals = np.array(
-            [pdf.crps_single_pt(y_test[i]) for i,pdf in enumerate(self.pdf_list)])
-        return(np.mean(crps_vals))
+    def densities(self, y_test):
+        """Density of each distribution at the matching value of `y_test`.
+
+        Zero outside the support; a value on a bin point gets the density of
+        the bin to its right, except the last bin point, which belongs to the
+        last bin.
+        """
+        y_test = self._check_y(y_test)
+        bin_ind = np.digitize(y_test, self.binvec)
+        bin_ind[y_test == self.support_max] = self.num_bins
+        inside = (bin_ind >= 1) & (bin_ind <= self.num_bins)
+        out = np.zeros(len(y_test))
+        rows = np.flatnonzero(inside)
+        out[rows] = self.densitymat[rows, bin_ind[rows] - 1]
+        return out
+
+    def log_loss(self, y_test, eps=1e-16):
+        """Mean negative log density of `y_test`, with densities floored at `eps`."""
+        return -np.mean(np.log(np.maximum(self.densities(y_test), eps)))
+
+    def crps(self, y_test):
+        """CRPS (Continuous Ranked Probability Score) of each distribution
+        against the matching value of `y_test`, as an array.
+
+        CRPS = integral of (F(x) - 1{x >= y})^2 dx, computed exactly for the
+        piecewise-uniform density, including values outside the support.
+        """
+        return crps_rows(self.binvec, self.probmat, self._check_y(y_test))
+
+    def crps_mean(self, y_test, eps=None):
+        """Mean CRPS over the distributions; see `crps`.  `eps` is unused and
+        kept for backward compatibility."""
+        return np.mean(self.crps(y_test))
 
     def mean(self):
         "Returns an array of means of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.mean() for pdf in self.pdf_list]))
+        return self.probmat @ self.bin_midpts
 
     def median(self):
         "Returns an array of medians of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.median() for pdf in self.pdf_list]))
+        return self.quantile(.5)
 
     def quantile(self, val):
         "Returns the `val`th quantile of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.quantile(val) for pdf in self.pdf_list]))
+        if val == 0:
+            return np.full(self.probmat.shape[0], self.binvec[0])
+        if val == 1:
+            return np.full(self.probmat.shape[0], self.binvec[-1])
+        return self._quantiles_mat(np.array([val], dtype=float))[:, 0]
 
     def quantiles(self, vals):
         "Returns a matrix with the specified quantiles of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.quantiles(vals) for pdf in self.pdf_list]))
+        return self._quantiles_mat(np.asarray(vals, dtype=float).reshape(-1))
+
+    def _quantiles_mat(self, qvals):
+        """Quantiles of every row (rows x len(qvals)): the CDF is inverted
+        linearly within the bin where it crosses each value, as in
+        PdfDiscrete.quantiles."""
+        if self.cum_prob_mat is None:
+            self.calculate_cum_prob_mat()
+        cum = self.cum_prob_mat
+        nrows, last_bin = cum.shape[0], self.num_bins - 1
+        rows = np.arange(nrows)
+        out = np.empty((nrows, len(qvals)))
+        for k, q in enumerate(qvals):
+            # number of CDF points <= q, i.e. np.digitize(q, row) for each row
+            bin_lp = np.minimum((cum <= q).sum(axis=1) - 1, last_bin)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                out[:, k] = (self.binvec[bin_lp] + self.bin_widths[bin_lp]
+                             * (q - cum[rows, bin_lp])
+                             / self.probmat[rows, bin_lp])
+        return out
 
     def test_between_quantiles(self, test_vals, q_left, q_right):
         "Returns boolean array indicating inclusion of test values between quantiles"
@@ -200,7 +231,7 @@ def log_loss_pdf(y_true, pdf_set):
     return pdf_set.log_loss(y_true)
 
 def crps_mean(y_true, pdf_set):
-    """This computes the log loss for a truth set and a DensitySet object"""
+    """This computes the mean CRPS for a truth set and a PdfGroup object"""
     return pdf_set.crps_mean(y_true)
 
 def size_of_pred_region(pr):
