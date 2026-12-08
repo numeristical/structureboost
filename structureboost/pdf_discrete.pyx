@@ -64,7 +64,7 @@ class PdfDiscrete(object):
 
     def calculate_cum_prob(self):
         self.cum_prob = np.concatenate(([0],np.cumsum(self.probvec)))
-        self.cum_prob_x_dict = {self.binvec[i]: self.cum_prob[i] for i in range(len(self.binvec))}
+        self.cum_prob_x_dict = None   # built on first use by cdf_single_val
 
     def mean(self):
         val = np.sum(self.bin_midpts*self.probvec)
@@ -121,7 +121,9 @@ class PdfDiscrete(object):
     def cdf_single_val(self, x_val):
         if self.cum_prob is None:
             self.calculate_cum_prob()
-        if x_val in self.cum_prob_x_dict.keys():
+        if getattr(self, 'cum_prob_x_dict', None) is None:
+            self.cum_prob_x_dict = dict(zip(self.binvec, self.cum_prob))
+        if x_val in self.cum_prob_x_dict:
             return(self.cum_prob_x_dict[x_val])
         else:
             return(self.cdf([x_val])[0])

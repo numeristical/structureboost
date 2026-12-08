@@ -134,27 +134,42 @@ class PdfGroup(object):
 
     def mean(self):
         "Returns an array of means of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.mean() for pdf in self.pdf_list]))
+        return self.probmat @ self.bin_midpts
 
     def median(self):
         "Returns an array of medians of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.median() for pdf in self.pdf_list]))
+        return self.quantile(.5)
 
     def quantile(self, val):
         "Returns the `val`th quantile of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.quantile(val) for pdf in self.pdf_list]))
+        if val == 0:
+            return np.full(self.probmat.shape[0], self.binvec[0])
+        if val == 1:
+            return np.full(self.probmat.shape[0], self.binvec[-1])
+        return self._quantiles_mat(np.array([val], dtype=float))[:, 0]
 
     def quantiles(self, vals):
         "Returns a matrix with the specified quantiles of the associated pdfs"
-        if self.pdf_list is None:
-            self.make_pdf_list()
-        return(np.array([pdf.quantiles(vals) for pdf in self.pdf_list]))
+        return self._quantiles_mat(np.asarray(vals, dtype=float).reshape(-1))
+
+    def _quantiles_mat(self, qvals):
+        """Quantiles of every row (rows x len(qvals)): the CDF is inverted
+        linearly within the bin where it crosses each value, as in
+        PdfDiscrete.quantiles."""
+        if self.cum_prob_mat is None:
+            self.calculate_cum_prob_mat()
+        cum = self.cum_prob_mat
+        nrows, last_bin = cum.shape[0], self.num_bins - 1
+        rows = np.arange(nrows)
+        out = np.empty((nrows, len(qvals)))
+        for k, q in enumerate(qvals):
+            # number of CDF points <= q, i.e. np.digitize(q, row) for each row
+            bin_lp = np.minimum((cum <= q).sum(axis=1) - 1, last_bin)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                out[:, k] = (self.binvec[bin_lp] + self.bin_widths[bin_lp]
+                             * (q - cum[rows, bin_lp])
+                             / self.probmat[rows, bin_lp])
+        return out
 
     def test_between_quantiles(self, test_vals, q_left, q_right):
         "Returns boolean array indicating inclusion of test values between quantiles"
