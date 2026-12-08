@@ -3,6 +3,7 @@
 import warnings
 import numpy as np
 import matplotlib.pyplot as plt
+cimport cython
 
 class PdfDiscrete(object):
     """Represents a piecewise constant probability density function.
@@ -302,28 +303,62 @@ def crps_single_pt(test_val, pdf):
     (piecewise linear) cdf of `pdf`.  Outside the support F is 0 or 1, so
     a test value beyond the bins adds its distance to the nearest bin edge.
     """
-    # First handles cases where test_val not in support of distribution
-    if (test_val<=pdf.binvec[0]):
-        # every interval lies to the right of test_val; from test_val to the
-        # first bin point the integrand is (0-1)^2 = 1
-        test_val_loc = 0
-        pdf1 = pdf
-        curr_sum = pdf.binvec[0]-test_val
-    elif (test_val>=pdf.binvec[-1]):
-        # every interval lies to the left; from the last bin point to
-        # test_val the integrand is (1-0)^2 = 1
-        test_val_loc = len(pdf.binvec)-1
-        pdf1 = pdf
-        curr_sum = test_val-pdf.binvec[-1]
-    else:
-        pdf1 = pdf.add_binpts([test_val])
-        test_val_loc = np.where(pdf1.binvec==test_val)[0][0]
-        curr_sum = 0
-    # Intervals to the left of test_val
-    for i in range(test_val_loc):
-        curr_sum+=crps_interval_left(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
-    # Intervals to the right of test_val
-    for i in range(test_val_loc,len(pdf1.binvec)-1):
-        curr_sum+=crps_interval_right(pdf1.cdf_single_val(pdf1.binvec[i]), pdf1.densityvec[i], pdf1.bin_widths[i])
-    return(curr_sum)
+    return crps_rows(pdf.binvec, np.asarray(pdf.probvec).reshape(1, -1),
+                     np.array([test_val], dtype=float))[0]
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+@cython.cdivision(True)
+def crps_rows(binvec, probmat, y):
+    """CRPS of each row of `probmat` (piecewise-uniform densities on the bins
+    `binvec`) against the matching value of `y`.  Returns an array of length
+    probmat.shape[0].
+
+    CRPS = integral of (F(x) - 1{x >= y})^2 dx.  On each bin F is linear, and
+    the integral of the square of a linear function with end values u and v
+    over width w is w * (u^2 + u*v + v^2) / 3.  Bins left of y use u, v = F,
+    bins right of y use F - 1, and the bin holding y is split at y.  Outside
+    the support the integrand is 1, which adds the distance from y to the
+    nearest bin edge.  O(number of bins) per row, with no temporary arrays.
+    """
+    cdef const double[:] b = np.ascontiguousarray(binvec, dtype=float)
+    cdef const double[:, :] P = np.ascontiguousarray(probmat, dtype=float)
+    cdef const double[:] yv = np.ascontiguousarray(y, dtype=float)
+    cdef Py_ssize_t n = P.shape[0], m = P.shape[1], r, j
+    if b.shape[0] != m + 1:
+        raise ValueError(f"binvec has {b.shape[0]} points; expected {m + 1}")
+    if yv.shape[0] != n:
+        raise ValueError(f"got {yv.shape[0]} values for {n} distributions")
+    out = np.empty(n)
+    cdef double[:] res = out
+    cdef double yy, tot, c, cr, L, R, w, fy, u, v
+    for r in range(n):
+        yy = yv[r]
+        tot = 0
+        c = 0
+        for j in range(m):
+            L = b[j]
+            R = b[j + 1]
+            w = R - L
+            cr = c + P[r, j]
+            if R <= yy:
+                tot += w * (c * c + c * cr + cr * cr) / 3
+            elif L >= yy:
+                u = c - 1
+                v = cr - 1
+                tot += w * (u * u + u * v + v * v) / 3
+            else:
+                fy = c + P[r, j] * (yy - L) / w
+                tot += (yy - L) * (c * c + c * fy + fy * fy) / 3
+                u = fy - 1
+                v = cr - 1
+                tot += (R - yy) * (u * u + u * v + v * v) / 3
+            c = cr
+        if yy < b[0]:
+            tot += b[0] - yy
+        elif yy > b[m]:
+            tot += yy - b[m]
+        res[r] = tot
+    return out
 
