@@ -1,6 +1,7 @@
 # cython: language_level=3
 
 from .structure_gb_multi import StructureBoostMulti, get_one_hot_mat, c_crps_disc_link_der_12_vec_sp
+from .structure_gb_multi import crps_exact_link_der_12
 from .structure_gb_multi import c_str_entropy_link_der_12_vec_sp, c_entropy_link_der_12_vec_sp
 from .structure_dt_multi import StructureDecisionTreeMulti
 from .pdf_discrete import PdfDiscrete, get_part, chain_partition, get_pdf_from_data
@@ -57,14 +58,17 @@ class Coarsage(StructureBoostMulti):
 
     loss_fn : str, Default is 'log_loss_str'
         The loss function to use for the gradients. Options are `log_loss',
-        'log_loss_str' and 'crps_disc'.  Default is 'log_loss_str' which 
+        'log_loss_str', 'crps' and 'crps_disc'.  Default is 'log_loss_str' which 
         ues a "structured entropy" loss that helps regularize by recognizing 
         that the numerical target has an ordinal structure.  It is configured with
         two parameters, the 'singleton_weight' and the 'structure_block_size'.
         Option 'log_loss' will use the standard log loss wherein all incorrect
-        bins are treated identically.  Option 'crps_disc' uses a discrete version
-        of the Continuous Ranked Probability Score, where the distribution is
-        treated as having point masses at the midpoints of each interval.
+        bins are treated identically.  Option 'crps' uses the exact Continuous
+        Ranked Probability Score of the predicted (piecewise-uniform) density
+        at the true target value.  Option 'crps_disc' is an older, approximate
+        version, where the distribution is treated as having point masses at
+        the midpoints of each tree's intervals and the target is moved to the
+        midpoint of its interval; it is kept so that existing models reproduce.
 
     singleton_weight : float, default is 0.4
         When using structured entropy loss, how much to weight the singleton 
@@ -165,10 +169,11 @@ class Coarsage(StructureBoostMulti):
         self.bin_interp = bin_interp
         self.binpt_vec = binpt_vec
         self.loss_fn = 'log_loss_str' if loss_fn is None else loss_fn
-        if self.loss_fn not in ['crps_disc','log_loss','log_loss_str']:
+        if self.loss_fn not in ['crps','crps_disc','log_loss','log_loss_str']:
             warnings.warn("Loss fn not recognized")
         if loss_for_stopping is None:
-            self.loss_for_stopping = 'crps' if self.loss_fn=='crps_disc' else 'log_loss'
+            self.loss_for_stopping = ('crps' if self.loss_fn in ('crps', 'crps_disc')
+                                      else 'log_loss')
         else:
             self.loss_for_stopping = loss_for_stopping
         if self.loss_for_stopping not in ['log_loss','crps']:
@@ -278,6 +283,10 @@ class Coarsage(StructureBoostMulti):
     def compute_gh_mat(self, y_train, curr_answer, index):
         # Bin the y-values according to the bins for this specific tree
         curr_binpts = self.binpt_vec_list[index]
+        if self.loss_fn=='crps':
+            # works on the fine-level density and the real-valued y directly
+            return crps_exact_link_der_12(y_train, curr_answer.binvec,
+                                          curr_answer.probmat, curr_binpts)
         curr_num_classes = len(curr_binpts)-1
         y_bin = (np.digitize(y_train, curr_binpts) -1 
                     -(y_train==curr_binpts[-1])).astype(np.int32)
