@@ -582,6 +582,130 @@ def c_crps_disc_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
     return(np.asarray(gh))
 
 
+def crps_exact_link_der_12(y, fine_binvec, probmat, coarse_binvec):
+    """Exact CRPS gradient for Coarsage(loss_fn='crps'), per coarse bin.
+
+    The current prediction for each row is a piecewise-uniform density:
+    probability ``probmat[r, j]`` spread evenly over the fine bin
+    [fine_binvec[j], fine_binvec[j+1]].  A tree adds a value delta_i to the
+    log-probability of everything inside its coarse bin i (the density is
+    first split at the coarse bin points, which is exact for a uniform
+    density) and renormalizes.  This returns dCRPS/d delta_i at delta = 0,
+    with CRPS the exact integral for the density and the real-valued y.
+
+    On the grid of merged edges (fine and coarse), with q_k the probability
+    of merged bin k, c_k its midpoint and w_k its width,
+
+        CRPS = sum_k q_k A_k(y) - 1/2 sum_kl q_k q_l B_kl
+        B_kl = |c_k - c_l| (k != l),   B_kk = w_k / 3
+        A_k(y) = |c_k - y| if y is outside bin k,
+                 ((y - L_k)^2 + (R_k - y)^2) / (2 w_k) if inside,
+        g_k = A_k(y) - (B q)_k,   dCRPS/d delta_i = sum_{k in i} q_k (g_k - gbar)
+
+    with gbar = sum_k q_k g_k.  (B q)_k is computed from prefix sums, so the
+    cost is O(merged bins) per row.
+
+    Parameters
+    ----------
+    y : array, shape (n,)
+        The real-valued targets.
+    fine_binvec : array, shape (F+1,)
+        Strictly increasing edges of the current density's bins.
+    probmat : array, shape (n, F)
+        Probability of each fine bin, for each row.
+    coarse_binvec : array, shape (m+1,)
+        Increasing edges of the tree's coarse bins.  Merged bins outside the
+        fine support carry no probability; those outside the coarse range
+        count towards the first or last coarse bin.
+
+    Returns
+    -------
+    array, shape (n, 2m)
+        The gradient in the first m columns and |gradient|, a positive
+        stand-in for the Hessian (CRPS is not convex in the logits), in the
+        last m, as in ``c_crps_disc_link_der_12_vec_sp``.
+    """
+    fine = np.ascontiguousarray(fine_binvec, dtype=float)
+    coarse = np.ascontiguousarray(coarse_binvec, dtype=float)
+    P = np.ascontiguousarray(probmat, dtype=float)
+    yv = np.ascontiguousarray(y, dtype=float).reshape(-1)
+    if np.any(np.diff(fine) <= 0):
+        raise ValueError("fine_binvec must be strictly increasing")
+    if np.any(np.diff(coarse) < 0):
+        raise ValueError("coarse_binvec must be increasing")
+    if P.ndim != 2 or P.shape[1] != len(fine) - 1:
+        raise ValueError(f"probmat must have {len(fine) - 1} columns")
+    if len(yv) != P.shape[0]:
+        raise ValueError(f"y has {len(yv)} values but probmat has "
+                         f"{P.shape[0]} rows")
+    m = len(coarse) - 1
+    merged = np.union1d(fine, coarse)
+    left, right = merged[:-1], merged[1:]
+    fine_ind = np.searchsorted(fine, left, side='right') - 1
+    inside = (left >= fine[0]) & (right <= fine[-1])
+    fine_ind = np.where(inside, fine_ind, 0).astype(np.intp)
+    frac = np.where(inside, (right - left) / np.diff(fine)[fine_ind], 0.0)
+    coarse_ind = np.clip(np.searchsorted(coarse, left, side='right') - 1,
+                         0, m - 1).astype(np.intp)
+    # B and A are unchanged by a shift; centring keeps the prefix sums small
+    shift = 0.5 * (merged[0] + merged[-1])
+    return np.asarray(_crps_exact_grad(
+        yv - shift, left - shift, right - shift, fine_ind, frac,
+        coarse_ind, P, m))
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+@cython.cdivision(True)
+cdef _crps_exact_grad(const double[:] y, const double[:] L, const double[:] R,
+                      const Py_ssize_t[:] fine_ind, const double[:] frac,
+                      const Py_ssize_t[:] coarse_ind, const double[:, :] P,
+                      Py_ssize_t m):
+    cdef Py_ssize_t n = P.shape[0]
+    cdef Py_ssize_t K = L.shape[0]
+    cdef Py_ssize_t r, k, i
+    cdef double[:, ::1] gh = np.zeros((n, 2 * m))
+    cdef double[::1] q = np.empty(K)
+    cdef double[::1] g = np.empty(K)
+    cdef double[::1] c = np.empty(K)
+    cdef double[::1] w = np.empty(K)
+    cdef double yy, Qtot, Mtot, Ql, Ml, qk, ck, Bq, A, gbar, d
+    for k in range(K):
+        c[k] = 0.5 * (L[k] + R[k])
+        w[k] = R[k] - L[k]
+    for r in range(n):
+        yy = y[r]
+        Qtot = 0
+        Mtot = 0
+        for k in range(K):
+            q[k] = P[r, fine_ind[k]] * frac[k]
+            Qtot += q[k]
+            Mtot += q[k] * c[k]
+        Ql = 0
+        Ml = 0
+        gbar = 0
+        for k in range(K):
+            qk = q[k]
+            ck = c[k]
+            # sum_l q_l |c_k - c_l| over l != k (midpoints are increasing),
+            # plus the within-bin term q_k w_k / 3
+            Bq = (ck * (Ql - (Qtot - Ql - qk)) - (Ml - (Mtot - Ml - qk * ck))
+                  + qk * w[k] / 3)
+            if (yy >= L[k]) and (yy <= R[k]):
+                A = ((yy - L[k]) * (yy - L[k]) + (R[k] - yy) * (R[k] - yy)) / (2 * w[k])
+            else:
+                A = fabs(ck - yy)
+            g[k] = A - Bq
+            gbar += qk * g[k]
+            Ql += qk
+            Ml += qk * ck
+        for k in range(K):
+            gh[r, coarse_ind[k]] += q[k] * (g[k] - gbar)
+        for i in range(m):
+            gh[r, m + i] = fabs(gh[r, i])
+    return gh
+
+
 @cython.boundscheck(False)  # Deactivate bounds checking
 @cython.wraparound(False)   # Deactivate negative indexing.
 @cython.nonecheck(False)
