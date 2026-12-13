@@ -128,6 +128,19 @@ class Coarsage(StructureBoostMulti):
         of bin_growth_wait). The default is 2.  It is recommended to keep this
         parameter at least 2.
 
+    subsample : float or int, default is 1
+        The share of training rows (a float between 0 and 1) or the
+        number of rows (an integer above 1) used to build each tree.
+
+    replace : bool, default is False
+        Whether each tree's rows are drawn with replacement, as in the
+        bootstrap.  The default, False with subsample=1, builds every
+        tree on all the training rows.  In versions up to 0.9.1 the default
+        was True, so each tree saw a bootstrap sample (about 63% distinct
+        rows); in experiments on protein, power and sports scores, using
+        every row was as good or better, at about 1.3-1.5 times the fit
+        time.  Pass replace=True to reproduce older models.
+
     num_threads : int, default is 1
         Number of threads used to update the predicted distributions after
         each tree and for the row-by-row work in the gradients.  These
@@ -162,7 +175,7 @@ class Coarsage(StructureBoostMulti):
                  learning_rate=.02,
                  binpt_growth_wait=0,
                  initial_growth_steps=2,
-                 replace=True, min_size_split=25,
+                 replace=False, min_size_split=25,
                  subsample=1,
                  gamma=0, reg_lambda=1, feat_sample_by_tree=1,
                  feat_sample_by_node=1,
