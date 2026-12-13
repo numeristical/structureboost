@@ -315,6 +315,7 @@ class StructureBoost(object):
             features_for_tree = self.feat_list_full[:feat_set_size]
         else:
             features_for_tree = self.feat_list_full
+        return features_for_tree
 
     def _is_eval_step(self, i):
         # the eval-set loss is computed at these steps of the main loop
