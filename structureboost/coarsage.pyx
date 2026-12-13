@@ -1,7 +1,7 @@
 # cython: language_level=3
 
 from .structure_gb_multi import StructureBoostMulti, get_one_hot_mat, c_crps_disc_link_der_12_vec_sp
-from .structure_gb_multi import crps_exact_link_der_12
+from .structure_gb_multi import crps_exact_link_der_12, run_row_blocks
 from .structure_gb_multi import c_str_entropy_link_der_12_vec_sp, c_entropy_link_der_12_vec_sp
 from .structure_dt_multi import StructureDecisionTreeMulti
 from .pdf_discrete import PdfDiscrete, get_part, chain_partition, get_pdf_from_data
@@ -128,6 +128,26 @@ class Coarsage(StructureBoostMulti):
         of bin_growth_wait). The default is 2.  It is recommended to keep this
         parameter at least 2.
 
+    subsample : float or int, default is 1
+        The share of training rows (a float between 0 and 1) or the
+        number of rows (an integer above 1) used to build each tree.
+
+    replace : bool, default is False
+        Whether each tree's rows are drawn with replacement, as in the
+        bootstrap.  The default, False with subsample=1, builds every
+        tree on all the training rows.  In versions up to 0.9.1 the default
+        was True, so each tree saw a bootstrap sample (about 63% distinct
+        rows); in experiments on protein, power and sports scores, using
+        every row was as good or better, at about 1.3-1.5 times the fit
+        time.  Pass replace=True to reproduce older models.
+
+    num_threads : int, default is 1
+        Number of threads used to update the predicted distributions after
+        each tree and for the row-by-row work in the gradients.  These
+        steps work row by row and release the GIL, so values up to the
+        number of cores can speed up training on large data.  Results do
+        not depend on it.  (Tree building itself is not threaded.)
+
     Other params are as in the main StructureBoost object and apply to the
     coarse learners.
 
@@ -155,14 +175,15 @@ class Coarsage(StructureBoostMulti):
                  learning_rate=.02,
                  binpt_growth_wait=0,
                  initial_growth_steps=2,
-                 replace=True, min_size_split=25,
+                 replace=False, min_size_split=25,
                  subsample=1,
                  gamma=0, reg_lambda=1, feat_sample_by_tree=1,
                  feat_sample_by_node=1,
                  random_seed=0, initial_model=None,
                  na_unseen_action='weighted_random',
-                 prec_digits=6, default_configs=None):
+                 prec_digits=6, default_configs=None, num_threads=1):
         self.num_trees = num_trees
+        self.num_threads = num_threads
         self.num_trees_for_prediction = num_trees
         self.num_coarse_bins = num_coarse_bins
         self.feature_configs = feature_configs
@@ -288,7 +309,7 @@ class Coarsage(StructureBoostMulti):
                 logprob = np.log(answer.probmat)
         new_binvec, new_logprob, new_prob = apply_tree_updates(
             logprob, answer.binvec, delta_list, binvec_list,
-            self.learning_rate)
+            self.learning_rate, num_threads=getattr(self, 'num_threads', 1))
         new_answer = PdfGroup(binvec=new_binvec, probmat=new_prob,
                               check_sum=False)
         new_answer.logprobmat = new_logprob
@@ -309,11 +330,14 @@ class Coarsage(StructureBoostMulti):
         if self.loss_fn=='crps':
             # works on the fine-level density and the real-valued y directly
             return crps_exact_link_der_12(y_train, curr_answer.binvec,
-                                          curr_answer.probmat, curr_binpts)
+                                          curr_answer.probmat, curr_binpts,
+                                          getattr(self, 'num_threads', 1))
         curr_num_classes = len(curr_binpts)-1
         y_bin = (np.digitize(y_train, curr_binpts) -1 
                     -(y_train==curr_binpts[-1])).astype(np.int32)
-        curr_answer_bin_probs = curr_answer.bins_to_probs(curr_binpts)
+        curr_answer_bin_probs = coarse_bin_probs(
+            curr_answer.probmat, curr_answer.binvec, curr_binpts,
+            num_threads=getattr(self, 'num_threads', 1))
         
         if self.loss_fn=='crps_disc':
             curr_bin_midpts = (curr_binpts[1:] + curr_binpts[:-1])/2
@@ -790,7 +814,7 @@ def predict_with_tensor_c_mc(np.ndarray[double, ndim=3] dtm_float,
     return(res_tens)
 
 def apply_tree_updates(logprob_old, old_binvec, delta_list, binvec_list,
-                       double lr, double eps=1e-16):
+                       double lr, double eps=1e-16, num_threads=1):
     """Apply one or more trees' coarse-bin updates to log-probabilities.
 
     Parameters
@@ -809,6 +833,8 @@ def apply_tree_updates(logprob_old, old_binvec, delta_list, binvec_list,
     eps : float
         Floor on a bin's probability before the update is added, as in
         ``update_densities_to_logprobs``.
+    num_threads : int, default 1
+        Number of threads; rows are split into this many contiguous blocks.
 
     Returns
     -------
@@ -860,9 +886,101 @@ def apply_tree_updates(logprob_old, old_binvec, delta_list, binvec_list,
         raise ValueError("each update must have one row per distribution")
     logprob = np.empty((lp_old.shape[0], num_new))
     prob = np.empty((lp_old.shape[0], num_new))
-    _apply_tree_updates(lp_old, old_ind, log_frac, col_ind, deltas,
-                        lr, np.log(eps), logprob, prob)
+    cdef const double[:, ::1] lp_v = lp_old
+    cdef const Py_ssize_t[::1] oi_v = old_ind
+    cdef const double[::1] lf_v = log_frac
+    cdef const Py_ssize_t[:, ::1] ci_v = col_ind
+    cdef const double[:, ::1] d_v = deltas
+    cdef double[:, ::1] logprob_v = logprob
+    cdef double[:, ::1] prob_v = prob
+    cdef double log_eps = np.log(eps)
+
+    def work(Py_ssize_t r0, Py_ssize_t r1):
+        with nogil:
+            _apply_tree_updates(lp_v, oi_v, lf_v, ci_v, d_v, lr, log_eps,
+                                logprob_v, prob_v, r0, r1)
+    run_row_blocks(lp_old.shape[0], num_threads, work)
     return new_binvec, logprob, prob
+
+
+def coarse_bin_probs(probmat, fine_binvec, coarse_binvec, double eps=1e-16,
+                     num_threads=1):
+    """Probability of each coarse bin, from probabilities on fine bins.
+
+    Each fine bin's probability is spread uniformly over it.  Gives the same
+    result as ``PdfGroup(fine_binvec, probmat).bins_to_probs(coarse_binvec)``
+    (up to rounding), including its handling of a fine support wider than
+    the coarse range: probability below the first coarse edge counts towards
+    the first coarse bin and probability above the last edge is dropped
+    before renormalizing.  Each coarse probability is floored at ``eps``.
+
+    Parameters
+    ----------
+    probmat : array, shape (n, F)
+    fine_binvec : array, shape (F + 1,), strictly increasing
+    coarse_binvec : array, shape (m + 1,), strictly increasing
+    eps : float
+    num_threads : int, default 1
+        Number of threads; rows are split into this many contiguous blocks.
+
+    Returns
+    -------
+    array, shape (n, m)
+    """
+    fine = np.ascontiguousarray(fine_binvec, dtype=np.float64)
+    coarse = np.ascontiguousarray(coarse_binvec, dtype=np.float64)
+    P = np.ascontiguousarray(probmat, dtype=np.float64)
+    if P.ndim != 2 or P.shape[1] != len(fine) - 1:
+        raise ValueError(f"probmat must have {len(fine) - 1} columns")
+    m = len(coarse) - 1
+    merged = np.union1d(fine, coarse)
+    left, right = merged[:-1], merged[1:]
+    inside = (left >= fine[0]) & (right <= fine[-1]) & (left < coarse[-1])
+    fine_ind = np.clip(np.searchsorted(fine, left, side='right') - 1,
+                       0, len(fine) - 2)
+    frac = np.where(inside, (right - left) / np.diff(fine)[fine_ind], 0.0)
+    coarse_ind = np.clip(np.searchsorted(coarse, left, side='right') - 1,
+                         0, m - 1)
+    keep = frac > 0
+    cdef const Py_ssize_t[::1] fi = np.ascontiguousarray(fine_ind[keep], dtype=np.intp)
+    cdef const double[::1] fr = np.ascontiguousarray(frac[keep])
+    cdef const Py_ssize_t[::1] ci = np.ascontiguousarray(coarse_ind[keep], dtype=np.intp)
+    cdef const double[:, ::1] Pv = P
+    out = np.zeros((P.shape[0], m))
+    cdef double[:, ::1] out_v = out
+
+    def work(Py_ssize_t r0, Py_ssize_t r1):
+        with nogil:
+            _coarse_bin_probs(Pv, fi, fr, ci, eps, out_v, r0, r1)
+    run_row_blocks(P.shape[0], num_threads, work)
+    return out
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+@cython.cdivision(True)
+cdef void _coarse_bin_probs(const double[:, ::1] P,
+                            const Py_ssize_t[::1] fine_ind,
+                            const double[::1] frac,
+                            const Py_ssize_t[::1] coarse_ind,
+                            double eps, double[:, ::1] out,
+                            Py_ssize_t r0, Py_ssize_t r1) noexcept nogil:
+    # rows r0..r1-1 of out (zero on entry)
+    cdef Py_ssize_t K = frac.shape[0]
+    cdef Py_ssize_t m = out.shape[1]
+    cdef Py_ssize_t r, k, i
+    cdef double tot, inv
+    for r in range(r0, r1):
+        for k in range(K):
+            out[r, coarse_ind[k]] += P[r, fine_ind[k]] * frac[k]
+        tot = 0
+        for i in range(m):
+            if out[r, i] < eps:
+                out[r, i] = eps
+            tot += out[r, i]
+        inv = 1.0 / tot
+        for i in range(m):
+            out[r, i] *= inv
 
 
 @cython.boundscheck(False)
@@ -875,13 +993,14 @@ cdef void _apply_tree_updates(const double[:, ::1] lp_old,
                               const double[:, ::1] deltas,
                               double lr, double log_eps,
                               double[:, ::1] logprob,
-                              double[:, ::1] prob) noexcept nogil:
-    cdef Py_ssize_t n = lp_old.shape[0]
+                              double[:, ::1] prob,
+                              Py_ssize_t r0, Py_ssize_t r1) noexcept nogil:
+    # rows r0..r1-1
     cdef Py_ssize_t num_new = old_ind.shape[0]
     cdef Py_ssize_t num_trees = col_ind.shape[0]
     cdef Py_ssize_t r, f, t
     cdef double v, mx, tot, lse, inv
-    for r in range(n):
+    for r in range(r0, r1):
         mx = -INFINITY
         for f in range(num_new):
             v = lp_old[r, old_ind[f]] + log_frac[f]

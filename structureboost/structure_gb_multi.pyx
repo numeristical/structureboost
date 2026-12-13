@@ -582,7 +582,8 @@ def c_crps_disc_link_der_12_vec_sp(np.ndarray[np.int32_t] y_true,
     return(np.asarray(gh))
 
 
-def crps_exact_link_der_12(y, fine_binvec, probmat, coarse_binvec):
+def crps_exact_link_der_12(y, fine_binvec, probmat, coarse_binvec,
+                           num_threads=1):
     """Exact CRPS gradient for Coarsage(loss_fn='crps'), per coarse bin.
 
     The current prediction for each row is a piecewise-uniform density:
@@ -617,6 +618,8 @@ def crps_exact_link_der_12(y, fine_binvec, probmat, coarse_binvec):
         Increasing edges of the tree's coarse bins.  Merged bins outside the
         fine support carry no probability; those outside the coarse range
         count towards the first or last coarse bin.
+    num_threads : int, default 1
+        Number of threads; rows are split into this many contiguous blocks.
 
     Returns
     -------
@@ -649,43 +652,80 @@ def crps_exact_link_der_12(y, fine_binvec, probmat, coarse_binvec):
                          0, m - 1).astype(np.intp)
     # B and A are unchanged by a shift; centring keeps the prefix sums small
     shift = 0.5 * (merged[0] + merged[-1])
-    return np.asarray(_crps_exact_grad(
-        yv - shift, left - shift, right - shift, fine_ind, frac,
-        coarse_ind, P, m))
+    cdef double[::1] y_c = np.ascontiguousarray(yv - shift)
+    cdef double[::1] L = np.ascontiguousarray(left - shift)
+    cdef double[::1] R = np.ascontiguousarray(right - shift)
+    cdef Py_ssize_t[::1] fi = np.ascontiguousarray(fine_ind, dtype=np.intp)
+    cdef double[::1] fr = np.ascontiguousarray(frac, dtype=float)
+    cdef Py_ssize_t[::1] ci = np.ascontiguousarray(coarse_ind, dtype=np.intp)
+    cdef double[:, ::1] Pv = P
+    cdef Py_ssize_t K = len(left)
+    cdef Py_ssize_t mm = m
+    cdef double[::1] c = 0.5 * (np.asarray(L) + np.asarray(R))
+    cdef double[::1] w = np.asarray(R) - np.asarray(L)
+    gh_arr = np.zeros((P.shape[0], 2 * m))
+    cdef double[:, ::1] gh = gh_arr
+
+    def work(Py_ssize_t r0, Py_ssize_t r1):
+        cdef double[:, ::1] scratch = np.empty((2, K))
+        with nogil:
+            _crps_exact_grad_rows(y_c, L, R, c, w, fi, fr, ci, Pv, mm, gh,
+                                  scratch, r0, r1)
+    run_row_blocks(P.shape[0], num_threads, work)
+    return gh_arr
+
+
+def run_row_blocks(Py_ssize_t n, num_threads, work):
+    """Call work(r0, r1) on contiguous blocks covering rows 0..n-1.
+
+    With num_threads > 1 the blocks run in a thread pool; ``work`` must
+    release the GIL for its heavy part for this to run in parallel.
+    """
+    nt = 1 if num_threads is None else int(num_threads)
+    if nt < 1:
+        raise ValueError("num_threads must be at least 1")
+    nt = max(1, min(nt, n))
+    if nt == 1:
+        work(0, n)
+        return
+    bounds = [n * i // nt for i in range(nt + 1)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=nt) as ex:
+        futures = [ex.submit(work, bounds[i], bounds[i + 1])
+                   for i in range(nt)]
+        for f in futures:
+            f.result()
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-cdef _crps_exact_grad(const double[:] y, const double[:] L, const double[:] R,
-                      const Py_ssize_t[:] fine_ind, const double[:] frac,
-                      const Py_ssize_t[:] coarse_ind, const double[:, :] P,
-                      Py_ssize_t m):
-    cdef Py_ssize_t n = P.shape[0]
+cdef void _crps_exact_grad_rows(const double[::1] y, const double[::1] L,
+                                const double[::1] R, const double[::1] c,
+                                const double[::1] w,
+                                const Py_ssize_t[::1] fine_ind,
+                                const double[::1] frac,
+                                const Py_ssize_t[::1] coarse_ind,
+                                const double[:, ::1] P, Py_ssize_t m,
+                                double[:, ::1] gh, double[:, ::1] scratch,
+                                Py_ssize_t r0, Py_ssize_t r1) noexcept nogil:
+    # rows r0..r1-1 of gh (zero on entry); scratch has 2 rows of length K
     cdef Py_ssize_t K = L.shape[0]
     cdef Py_ssize_t r, k, i
-    cdef double[:, ::1] gh = np.zeros((n, 2 * m))
-    cdef double[::1] q = np.empty(K)
-    cdef double[::1] g = np.empty(K)
-    cdef double[::1] c = np.empty(K)
-    cdef double[::1] w = np.empty(K)
-    cdef double yy, Qtot, Mtot, Ql, Ml, qk, ck, Bq, A, gbar, d
-    for k in range(K):
-        c[k] = 0.5 * (L[k] + R[k])
-        w[k] = R[k] - L[k]
-    for r in range(n):
+    cdef double yy, Qtot, Mtot, Ql, Ml, qk, ck, Bq, A, gbar
+    for r in range(r0, r1):
         yy = y[r]
         Qtot = 0
         Mtot = 0
         for k in range(K):
-            q[k] = P[r, fine_ind[k]] * frac[k]
-            Qtot += q[k]
-            Mtot += q[k] * c[k]
+            scratch[0, k] = P[r, fine_ind[k]] * frac[k]
+            Qtot += scratch[0, k]
+            Mtot += scratch[0, k] * c[k]
         Ql = 0
         Ml = 0
         gbar = 0
         for k in range(K):
-            qk = q[k]
+            qk = scratch[0, k]
             ck = c[k]
             # sum_l q_l |c_k - c_l| over l != k (midpoints are increasing),
             # plus the within-bin term q_k w_k / 3
@@ -695,15 +735,14 @@ cdef _crps_exact_grad(const double[:] y, const double[:] L, const double[:] R,
                 A = ((yy - L[k]) * (yy - L[k]) + (R[k] - yy) * (R[k] - yy)) / (2 * w[k])
             else:
                 A = fabs(ck - yy)
-            g[k] = A - Bq
-            gbar += qk * g[k]
+            scratch[1, k] = A - Bq
+            gbar += qk * scratch[1, k]
             Ql += qk
             Ml += qk * ck
         for k in range(K):
-            gh[r, coarse_ind[k]] += q[k] * (g[k] - gbar)
+            gh[r, coarse_ind[k]] += scratch[0, k] * (scratch[1, k] - gbar)
         for i in range(m):
             gh[r, m + i] = fabs(gh[r, i])
-    return gh
 
 
 @cython.boundscheck(False)  # Deactivate bounds checking

@@ -292,8 +292,11 @@ class StructureBoost(object):
                                     self.dec_tree_list[index-1].predict(X_train))
         return(curr_answer)
 
+    def _uses_all_rows(self):
+        return (self.subsample == 1) and (not self.replace)
+
     def _get_rows_for_tree(self, num_rows):
-        if (self.subsample == 1) and (not self.replace):
+        if self._uses_all_rows():
             return np.arange(num_rows)
         rows_to_return = int(np.ceil(num_rows*self.subsample))
         if self.replace:
@@ -315,6 +318,7 @@ class StructureBoost(object):
             features_for_tree = self.feat_list_full[:feat_set_size]
         else:
             features_for_tree = self.feat_list_full
+        return features_for_tree
 
     def _is_eval_step(self, i):
         # the eval-set loss is computed at these steps of the main loop
@@ -471,10 +475,14 @@ class StructureBoost(object):
             y_g_h_mat = self.compute_gh_mat(y_train, curr_answer, i)
 
             # Determine rows and features to use for this tree
-            rows_to_use = self._get_rows_for_tree(num_rows)
             features_for_tree = self._get_features_for_tree()
-            X_train_to_use = X_train.iloc[rows_to_use, :]
-            y_g_h_to_use = y_g_h_mat[rows_to_use, :]
+            if self._uses_all_rows():
+                # every row, in order: no random draws and no copies
+                X_train_to_use, y_g_h_to_use = X_train, y_g_h_mat
+            else:
+                rows_to_use = self._get_rows_for_tree(num_rows)
+                X_train_to_use = X_train.iloc[rows_to_use, :]
+                y_g_h_to_use = y_g_h_mat[rows_to_use, :]
 
             # Add and train the next tree
             self._add_train_next_tree(features_for_tree, X_train_to_use, y_g_h_to_use, i)
