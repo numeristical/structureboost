@@ -59,7 +59,8 @@ class PdfGroup(object):
                 if not np.allclose(np.abs(np.sum(self.probmat, axis=1)),1.0,ptol,ptol):
                     warnings.warn('The Probabilities do not sum to 1.')
             self.bin_widths = self.binvec[1:] - self.binvec[:-1]
-            self.densitymat = self.probmat / self.bin_widths
+            # computed from probmat on first use (see the densitymat property)
+            self._densitymat = None
             if densitymat is not None:
                 warnings.warn('Both probs and densities given, ignoring densities.')
         elif densitymat is not None:
@@ -75,6 +76,27 @@ class PdfGroup(object):
         self.support_min, self.support_max = self.binvec[0], self.binvec[-1]
         self.pdf_list = None
         self.cum_prob_mat = None
+
+    @property
+    def densitymat(self):
+        """Density of each bin, for each row: probmat / bin widths.
+
+        Computed when first needed when the group was created from
+        probabilities, since many uses (e.g. training Coarsage) never
+        need it."""
+        d = self.__dict__.get('_densitymat')
+        if d is None:
+            # objects pickled before this was a property store it directly
+            d = self.__dict__.get('densitymat')
+        if d is None and getattr(self, 'probmat', None) is not None:
+            d = self.probmat / self.bin_widths
+            self._densitymat = d
+        return d
+
+    @densitymat.setter
+    def densitymat(self, value):
+        self.__dict__.pop('densitymat', None)
+        self._densitymat = value
 
     def calculate_cum_prob_mat(self):
         nrows = self.probmat.shape[0]
