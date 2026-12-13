@@ -179,18 +179,16 @@ class PdfDiscrete(object):
         plt.plot(self.binvec, self.cum_prob, **kwargs)
 
     def pred_region(self, alpha):
-        order = np.argsort(-self.densityvec, kind='stable')
-        cum_prob = np.cumsum(self.probvec[order])
-        index = np.min(np.where(cum_prob>=alpha))
-        inc_int = np.sort(order[:index+1])
-
+        """Highest-density region with probability at least `alpha`, as a
+        list of (left, right) intervals: bins are added in decreasing order
+        of density until their total probability reaches `alpha`, and
+        adjacent bins are merged."""
+        inc_int = self.pred_region_bins(alpha)
         num_ints = len(inc_int)
         jkl = 0
         int_list = []
-        while (jkl<(num_ints-1)):
-            interval_index = inc_int[jkl]
-            left_pt = self.binvec[interval_index]
-
+        while (jkl<num_ints):
+            left_pt = self.binvec[inc_int[jkl]]
             # advance until the intervals are non-consecutive
             while (jkl<(num_ints-1)) and (inc_int[jkl+1] == (inc_int[jkl]+1)):
                 jkl+=1
@@ -202,7 +200,9 @@ class PdfDiscrete(object):
     def pred_region_bins(self, coverage):
         order = np.argsort(-self.densityvec, kind='stable')
         cum_prob = np.cumsum(self.probvec[order])
-        index = np.min(np.where(cum_prob>=(coverage)))
+        # if rounding keeps the total just below `coverage`, use every bin
+        index = min(np.searchsorted(cum_prob, coverage, side='left'),
+                    len(cum_prob)-1)
         inc_int = np.sort(order[:index+1])
         return(inc_int)
 
