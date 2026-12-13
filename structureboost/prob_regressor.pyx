@@ -156,6 +156,29 @@ class PrestoBoost(object):
 
         # figure out method (here or in fit)
         
+    def _make_forest(self, num_trees, i):
+        """Build forest i, passing on every tree-level setting."""
+        return ProbRegressorUnit(
+            num_trees=num_trees,
+            bin_vec=self.binpt_vec_list[i].copy(),
+            feature_configs=self.feature_configs,
+            structure_strides=self.structure_strides,
+            subsample=self.subsample,
+            replace=self.replace,
+            min_size_split=self.min_size_split,
+            max_depth=self.max_depth,
+            gamma=self.gamma,
+            reg_lambda=self.reg_lambda,
+            feat_sample_by_tree=self.feat_sample_by_tree,
+            feat_sample_by_node=self.feat_sample_by_node,
+            learning_rate=self.learning_rate,
+            random_seed=self.random_seed+i,
+            na_unseen_action=self.na_unseen_action,
+            sw=self.singleton_weight,
+            lp=self.strides_lp, hp=self.strides_hp,
+            prec_digits=self.prec_digits,
+            default_configs=self.default_configs)
+
     def fit(self, X_train, y_train, eval_set=None, eval_freq=10,
             early_stop_past_steps=1, choose_best_eval=True, fit_calibrators=False,
             refit_train_val=False, binpt_vec_list=None, calib_pw=100,
@@ -239,18 +262,7 @@ class PrestoBoost(object):
 
         for i in range(self.num_forests):
             # Set up forest with appropriate binpt_vec, number of trees
-            self.forest_list.append(ProbRegressorUnit(
-                                num_trees = self.num_trees_of_forest[i],
-                                bin_vec = self.binpt_vec_list[i].copy(), 
-                                feature_configs=self.feature_configs,
-                                learning_rate=self.learning_rate,
-                                max_depth=self.max_depth,
-                                structure_strides=self.structure_strides,
-                                random_seed = self.random_seed+i,
-                                sw=self.singleton_weight,
-                                lp=self.strides_lp, hp=self.strides_hp,
-                                prec_digits=self.prec_digits, 
-                                default_configs=self.default_configs))
+            self.forest_list.append(self._make_forest(self.num_trees_of_forest[i], i))
 
 
         if n_jobs==1: # if not parallelizing
@@ -288,16 +300,7 @@ class PrestoBoost(object):
                 self.forest_list = []
                 for i in range(self.num_forests):
                     # Set up forest with appropriate binpt_vec, newnumber of trees
-                    self.forest_list.append(ProbRegressorUnit(
-                                        num_trees = num_trees_used[i],
-                                        bin_vec = self.binpt_vec_list[i].copy(), 
-                                        feature_configs=self.feature_configs,
-                                        learning_rate=self.learning_rate,
-                                        max_depth=self.max_depth,
-                                        structure_strides=self.structure_strides,
-                                        random_seed = self.random_seed+i,
-                                        sw=self.singleton_weight,
-                                        lp=self.strides_lp, hp=self.strides_hp))
+                    self.forest_list.append(self._make_forest(num_trees_used[i], i))
                 for i in range(self.num_forests):
                     print(f'Training Forest {i}')
                     self.forest_list[i].fit(X_train_val, y_train_val, eval_freq=eval_freq)
@@ -335,16 +338,7 @@ class PrestoBoost(object):
                     self.forest_list = []
                     for i in range(self.num_forests):
                         # Set up forest with appropriate binpt_vec, newnumber of trees
-                        self.forest_list.append(ProbRegressorUnit(
-                                            num_trees = num_trees_used[i],
-                                            bin_vec = self.binpt_vec_list[i].copy(), 
-                                            feature_configs=self.feature_configs,
-                                            learning_rate=self.learning_rate,
-                                            max_depth=self.max_depth,
-                                            structure_strides=self.structure_strides,
-                                            random_seed = self.random_seed+i,
-                                            sw=self.singleton_weight,
-                                            lp=self.strides_lp, hp=self.strides_hp))
+                        self.forest_list.append(self._make_forest(num_trees_used[i], i))
 
                     X_valid = eval_set[0]
                     y_valid = eval_set[1]
