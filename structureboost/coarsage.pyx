@@ -15,6 +15,7 @@ cimport numpy as np
 np.import_array()
 cimport cython
 from libc.math cimport log as clog
+from libc.math cimport exp, log, INFINITY
 
 
 class Coarsage(StructureBoostMulti):
@@ -248,28 +249,50 @@ class Coarsage(StructureBoostMulti):
     def _update_curr_answer(self, curr_answer, X_train, index):
         if (index>0):
             delta_mat = self.dec_tree_list[index-1].predict(X_train)
-            curr_answer = self._update_pdfs(curr_answer, delta_mat,
-                                            self.binpt_vec_list[index-1], index)
+            new_answer = self._apply_tree_updates(
+                curr_answer, [delta_mat], [self.binpt_vec_list[index-1]])
+            if curr_answer is not self.initial_pred:
+                # the old matrices are no longer needed; free them before
+                # the next tree is built
+                curr_answer.probmat = None
+                curr_answer.densitymat = None
+                curr_answer.logprobmat = None
+            curr_answer = new_answer
         return(curr_answer)
 
-    def _update_pdfs(self, answer, delta_mat, delta_binpt_vec, index):
-        density_binpts = answer.binvec.copy()
-        no_new_binpts = np.all(np.isin(delta_binpt_vec, density_binpts))
-        fine_binpts = np.unique(np.concatenate((density_binpts, delta_binpt_vec))) 
-        fine_bin_widths = np.diff(fine_binpts)
-        num_rows = answer.densitymat.shape[0]
-        num_fine_bins = len(fine_binpts)-1
-        bigmat = update_densities_to_logprobs(answer.densitymat, 
-                               density_binpts, delta_mat, delta_binpt_vec,
-                               fine_binpts, fine_bin_widths,
-                               self.learning_rate)
-        bigmat = self.softmax_mat(bigmat)
-        if index>=2:
-            answer.probmat=None
-            answer.densitymat=None
-            delta_mat=None
-            fine_bin_widths=None
-        return(PdfGroup(binvec=fine_binpts, probmat=bigmat))
+    def _update_valid_answer(self, curr_valid_answer, X_valid, index):
+        # The validation predictions are only scored at evaluation steps, so
+        # the trees since the last one are applied together, in one pass.
+        # This gives the same result as applying them one at a time.
+        if self._is_eval_step(index):
+            first = self._valid_trees_applied
+            if index > first:
+                delta_list = [self.dec_tree_list[j].predict(X_valid)
+                              for j in range(first, index)]
+                binvec_list = [self.binpt_vec_list[j] for j in range(first, index)]
+                curr_valid_answer = self._apply_tree_updates(
+                    curr_valid_answer, delta_list, binvec_list)
+                self._valid_trees_applied = index
+        return(curr_valid_answer)
+
+    def _apply_tree_updates(self, answer, delta_list, binvec_list):
+        """Add trees' updates to a PdfGroup's log-probabilities.
+
+        Each tree's update for a row is a value per coarse bin; it is added
+        to the log-probability of every fine bin inside that coarse bin, on
+        the grid refined by the tree's bin points, and the row renormalized.
+        """
+        logprob = getattr(answer, 'logprobmat', None)
+        if logprob is None:
+            with np.errstate(divide='ignore'):
+                logprob = np.log(answer.probmat)
+        new_binvec, new_logprob, new_prob = apply_tree_updates(
+            logprob, answer.binvec, delta_list, binvec_list,
+            self.learning_rate)
+        new_answer = PdfGroup(binvec=new_binvec, probmat=new_prob,
+                              check_sum=False)
+        new_answer.logprobmat = new_logprob
+        return new_answer
 
     def process_curr_answer(self, curr_answer):
         return curr_answer
@@ -455,6 +478,7 @@ class Coarsage(StructureBoostMulti):
             i+=1
         self.num_classes=np.array(self.num_classes, dtype=np.int32)
 
+        self._valid_trees_applied = 0   # see _update_valid_answer
         super().fit(X_train, y_train, eval_set=eval_set, eval_freq=eval_freq,
             early_stop_past_steps=early_stop_past_steps, 
             choose_best_eval=choose_best_eval, verbose=verbose)
@@ -764,6 +788,121 @@ def predict_with_tensor_c_mc(np.ndarray[double, ndim=3] dtm_float,
                             j+=1
                     cn = dtm[k,cn, LEFT_CHILD] if found_val else dtm[k,cn, RIGHT_CHILD]
     return(res_tens)
+
+def apply_tree_updates(logprob_old, old_binvec, delta_list, binvec_list,
+                       double lr, double eps=1e-16):
+    """Apply one or more trees' coarse-bin updates to log-probabilities.
+
+    Parameters
+    ----------
+    logprob_old : array, shape (n, F_old)
+        Log-probability of each bin of ``old_binvec``, for each row (may be
+        -inf for empty bins).
+    old_binvec : array, shape (F_old + 1,)
+        Increasing bin edges of the current distributions.
+    delta_list : list of arrays, each shape (n, m_t)
+        Each tree's update for each row, one value per coarse bin.
+    binvec_list : list of arrays, each shape (m_t + 1,)
+        Each tree's coarse bin edges.
+    lr : float
+        Learning rate; each update is multiplied by it.
+    eps : float
+        Floor on a bin's probability before the update is added, as in
+        ``update_densities_to_logprobs``.
+
+    Returns
+    -------
+    new_binvec : array, shape (F + 1,)
+        The union of all the bin edges.
+    logprob : array, shape (n, F)
+        Normalized log-probabilities on ``new_binvec``.
+    prob : array, shape (n, F)
+        The same, as probabilities.
+
+    With a single tree this matches ``update_densities_to_logprobs``
+    followed by a softmax: an old bin's probability is split over the new
+    bins inside it in proportion to their widths, floored at ``eps``, and
+    ``lr`` times the update of the coarse bin containing each new bin is
+    added to its log.  Applying several trees at once adds their updates
+    together before renormalizing, which gives the same distributions as
+    applying them one at a time, unless a bin's probability falls below
+    ``eps`` in between.
+    """
+    old_binvec = np.ascontiguousarray(old_binvec, dtype=np.float64)
+    lp_old = np.ascontiguousarray(logprob_old, dtype=np.float64)
+    num_trees = len(delta_list)
+    if len(binvec_list) != num_trees:
+        raise ValueError("delta_list and binvec_list must have the same length")
+    new_binvec = old_binvec
+    for bv in binvec_list:
+        new_binvec = np.union1d(new_binvec, bv)
+    num_new = len(new_binvec) - 1
+    left = new_binvec[:-1]
+    old_widths = np.diff(old_binvec)
+    old_ind = np.clip(np.searchsorted(old_binvec, left, side='right') - 1,
+                      0, len(old_binvec) - 2).astype(np.intp)
+    with np.errstate(divide='ignore'):
+        log_frac = np.log(np.diff(new_binvec) / old_widths[old_ind])
+    # each tree's coarse bin for every new bin, as a column of the stacked
+    # update matrix
+    col_ind = np.empty((num_trees, num_new), dtype=np.intp)
+    offset = 0
+    for t in range(num_trees):
+        bv = np.asarray(binvec_list[t], dtype=np.float64)
+        m_t = len(bv) - 1
+        col_ind[t] = offset + np.clip(
+            np.searchsorted(bv, left, side='right') - 1, 0, m_t - 1)
+        offset += np.asarray(delta_list[t]).shape[1]
+    deltas = np.ascontiguousarray(
+        np.hstack([np.asarray(d, dtype=np.float64) for d in delta_list])
+        if num_trees else np.zeros((lp_old.shape[0], 0)))
+    if deltas.shape[0] != lp_old.shape[0]:
+        raise ValueError("each update must have one row per distribution")
+    logprob = np.empty((lp_old.shape[0], num_new))
+    prob = np.empty((lp_old.shape[0], num_new))
+    _apply_tree_updates(lp_old, old_ind, log_frac, col_ind, deltas,
+                        lr, np.log(eps), logprob, prob)
+    return new_binvec, logprob, prob
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+@cython.cdivision(True)
+cdef void _apply_tree_updates(const double[:, ::1] lp_old,
+                              const Py_ssize_t[::1] old_ind,
+                              const double[::1] log_frac,
+                              const Py_ssize_t[:, ::1] col_ind,
+                              const double[:, ::1] deltas,
+                              double lr, double log_eps,
+                              double[:, ::1] logprob,
+                              double[:, ::1] prob) noexcept nogil:
+    cdef Py_ssize_t n = lp_old.shape[0]
+    cdef Py_ssize_t num_new = old_ind.shape[0]
+    cdef Py_ssize_t num_trees = col_ind.shape[0]
+    cdef Py_ssize_t r, f, t
+    cdef double v, mx, tot, lse, inv
+    for r in range(n):
+        mx = -INFINITY
+        for f in range(num_new):
+            v = lp_old[r, old_ind[f]] + log_frac[f]
+            if v < log_eps:
+                v = log_eps
+            for t in range(num_trees):
+                v += lr * deltas[r, col_ind[t, f]]
+            logprob[r, f] = v
+            if v > mx:
+                mx = v
+        tot = 0
+        for f in range(num_new):
+            v = exp(logprob[r, f] - mx)
+            prob[r, f] = v
+            tot += v
+        inv = 1.0 / tot
+        lse = mx + log(tot)
+        for f in range(num_new):
+            prob[r, f] *= inv
+            logprob[r, f] -= lse
+
 
 @cython.boundscheck(False)  # Deactivate bounds checking
 @cython.wraparound(False)   # Deactivate negative indexing.

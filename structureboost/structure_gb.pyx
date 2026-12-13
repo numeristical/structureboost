@@ -316,9 +316,17 @@ class StructureBoost(object):
         else:
             features_for_tree = self.feat_list_full
 
+    def _is_eval_step(self, i):
+        # the eval-set loss is computed at these steps of the main loop
+        return ((i+1) % self.eval_freq == 1) and (i>0)
+
+    def _update_valid_answer(self, curr_valid_answer, X_valid, index):
+        # Subclasses may defer updates until _is_eval_step(index)
+        return self._update_curr_answer(curr_valid_answer, X_valid, index)
+
     def _output_loss_check_stop(self, y_valid, curr_valid_answer, i):
         stop_now=False
-        if ((i+1) % self.eval_freq == 1) and (i>0):
+        if self._is_eval_step(i):
             curr_loss = self._compute_loss(y_valid, curr_valid_answer)
             if self.verbose:
                 print("i={}, eval_set_loss = {}".format(i, curr_loss))
@@ -449,7 +457,7 @@ class StructureBoost(object):
             curr_answer = self._update_curr_answer(curr_answer, X_train, i)
             # handle eval_set / early_stopping related tasks
             if self.has_eval_set:
-                curr_valid_answer = self._update_curr_answer(curr_valid_answer,
+                curr_valid_answer = self._update_valid_answer(curr_valid_answer,
                                                     X_valid, i)
                 stop_now = self._output_loss_check_stop(y_valid,
                                     curr_valid_answer, i)
