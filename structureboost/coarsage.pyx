@@ -686,10 +686,10 @@ class Coarsage(StructureBoostMulti):
             num_sample_pts = self.num_coarse_bins-2 + 2*(self.range_extension=='none')
             num_avail = len(pts_to_sample)
             if num_sample_pts<=num_avail:
-                # sorted: the slices and the interpolation below between
-                # consecutive points assume increasing order
-                sampled_pts = np.sort(np.random.choice(pts_to_sample, replace=False,
-                                                       size=num_sample_pts))
+                # in random order: the no-growth and fixed-rss branches
+                # drop sampled_pts[0], which must be a random point (not
+                # the smallest) so that every candidate can be used
+                sampled_pts = np.random.choice(pts_to_sample, replace=False, size=num_sample_pts)
             else:
                 raise ValueError(
                     f'num_coarse_bins={self.num_coarse_bins} needs '
@@ -709,11 +709,14 @@ class Coarsage(StructureBoostMulti):
                                           )) 
 
             elif (self.bin_interp == 'midpt'):
+                # interpolate between consecutive points, in increasing order
+                sampled_pts = np.sort(sampled_pts)
                 binvec = np.unique(
                             np.concatenate(([self.y_min_train],(sampled_pts[1:]+sampled_pts[:-1])/2, 
                                             [self.y_max_train])
                                           ))
             elif (self.bin_interp == 'runif'):
+                sampled_pts = np.sort(sampled_pts)
                 binvec = np.unique(
                             np.concatenate(([self.y_min_train], 
                                          sampled_pts[:-1]+(sampled_pts[1:]-sampled_pts[:-1])*
