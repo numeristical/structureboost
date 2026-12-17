@@ -674,7 +674,6 @@ class Coarsage(StructureBoostMulti):
                 if num_new>0:
                     newpts = np.random.choice(newpt_cands, num_new, replace=False)
                     pts_to_sample = np.union1d(pts_to_sample, newpts)
-        # pts_to_sample = np.sort(pts_to_sample) #shouldn't need this since we sort in get_bin_pts
         return(pts_to_sample)
 
     def get_bin_pts(self, y_train, random_seed=None, no_growth_mode=False):
@@ -687,7 +686,10 @@ class Coarsage(StructureBoostMulti):
             num_sample_pts = self.num_coarse_bins-2 + 2*(self.range_extension=='none')
             num_avail = len(pts_to_sample)
             if num_sample_pts<=num_avail:
-                sampled_pts = np.random.choice(pts_to_sample, replace=False, size=num_sample_pts)
+                # sorted: the slices and the interpolation below between
+                # consecutive points assume increasing order
+                sampled_pts = np.sort(np.random.choice(pts_to_sample, replace=False,
+                                                       size=num_sample_pts))
             else:
                 raise ValueError(
                     f'num_coarse_bins={self.num_coarse_bins} needs '

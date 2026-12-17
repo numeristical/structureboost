@@ -56,3 +56,26 @@ def test_too_few_unique_values_raises(concrete):
     y = np.round(concrete[1] / 10) * 10  # 9 unique values, 7 interior
     with pytest.raises(ValueError, match="distinct interior bin points"):
         fit(concrete, y, 10)
+
+
+@pytest.mark.parametrize("bin_interp", ["midpt", "runif"])
+def test_sampled_points_are_sorted(concrete, bin_interp):
+    """The interior edges come from consecutive sampled points in increasing
+    order: with 'midpt' each is the midpoint of two neighbours, and with
+    'runif' each lies between two neighbours."""
+    X, y, fc = concrete
+    nb = 10
+    m = stb.Coarsage(num_trees=5, max_depth=3, feature_configs=fc, num_coarse_bins=nb,
+                     bin_interp=bin_interp, range_extension='none')
+    m.analyze_y_train(y)
+    for seed in range(20):
+        binvec = m.get_bin_pts(y, random_seed=seed)
+        np.random.seed(seed)
+        pts = m.get_pts_to_sample(y)
+        s = np.sort(np.random.choice(pts, replace=False, size=nb))
+        inner = binvec[1:-1]
+        assert len(inner) == nb - 1
+        if bin_interp == "midpt":
+            np.testing.assert_allclose(inner, (s[1:] + s[:-1]) / 2)
+        else:
+            assert np.all((inner >= s[:-1]) & (inner <= s[1:]))
