@@ -148,6 +148,19 @@ class Coarsage(StructureBoostMulti):
         number of cores can speed up training on large data.  Results do
         not depend on it.  (Tree building itself is not threaded.)
 
+    reg_scale : 'auto', float or None, default is 'auto'
+        Multiplies `reg_lambda` and `gamma` before they are used.  With the
+        CRPS losses ('crps' and 'crps_disc') the gradients and their Hessian
+        stand-in are in units of the target, so a fixed `reg_lambda`
+        regularizes a target with a small spread far more heavily than one
+        with a large spread (with a target in [0.975, 1] the model barely
+        learns).  'auto' uses the standard deviation of `y_train` for the
+        CRPS losses and 1 for the log losses (whose gradients have no
+        units), so that `reg_lambda` and `gamma` are per unit of the
+        target's standard deviation and a model fit on c * y is the model
+        fit on y, scaled by c.  None or 1 gives the earlier behavior.
+        The value used is stored in `reg_scale_` after fitting.
+
     Other params are as in the main StructureBoost object and apply to the
     coarse learners.
 
@@ -181,8 +194,10 @@ class Coarsage(StructureBoostMulti):
                  feat_sample_by_node=1,
                  random_seed=0, initial_model=None,
                  na_unseen_action='weighted_random',
-                 prec_digits=6, default_configs=None, num_threads=1):
+                 prec_digits=6, default_configs=None, num_threads=1,
+                 reg_scale='auto'):
         self.num_trees = num_trees
+        self.reg_scale = reg_scale
         self.num_threads = num_threads
         self.num_trees_for_prediction = num_trees
         self.num_coarse_bins = num_coarse_bins
@@ -390,14 +405,32 @@ class Coarsage(StructureBoostMulti):
                         rpt[i,j,k]=1
         return(rpt)
 
+    def _get_reg_scale(self, y_train):
+        """The factor applied to reg_lambda and gamma (see `reg_scale`)."""
+        rs = getattr(self, 'reg_scale', None)
+        if rs is None:
+            return 1.0
+        if isinstance(rs, str):
+            if rs != 'auto':
+                raise ValueError("reg_scale must be 'auto', a number or None")
+            if self.loss_fn not in ('crps', 'crps_disc'):
+                return 1.0
+            sd = float(np.std(np.asarray(y_train, dtype=float)))
+            return sd if sd > 0 else 1.0
+        rs = float(rs)
+        if not rs > 0:
+            raise ValueError("reg_scale must be positive")
+        return rs
+
     def _add_train_next_tree(self, features_for_tree, X_train, y_g_h_train, index):
         self.dec_tree_list.append(StructureDecisionTreeMulti(
                         feature_configs=self.feature_configs,
                         feature_graphs=self.feature_graphs,
                         num_classes=self.num_classes[index],
                         min_size_split=self.min_size_split,
-                        gamma=self.gamma, max_depth=self.max_depth,
-                        reg_lambda=self.reg_lambda,
+                        gamma=self.gamma * getattr(self, "reg_scale_", 1.0),
+                        max_depth=self.max_depth,
+                        reg_lambda=self.reg_lambda * getattr(self, "reg_scale_", 1.0),
                         feat_sample_by_node=self.feat_sample_by_node))
         self.dec_tree_list[index].fit(X_train, y_g_h_train,
                                   feature_sublist=features_for_tree,
@@ -470,6 +503,7 @@ class Coarsage(StructureBoostMulti):
 """
         self.dec_tree_list = []
         self.num_classes = []
+        self.reg_scale_ = self._get_reg_scale(y_train)
         self.analyze_y_train(y_train)
         if (self.range_extension=='quantile_frac') and (self.binpt_method!='fixed-rss'):
             q_left, q_right, mult_factor = self.range_ext_param
