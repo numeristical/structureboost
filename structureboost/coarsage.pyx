@@ -657,12 +657,23 @@ class Coarsage(StructureBoostMulti):
                 warnings.warn('Not enough unique values in y_train for num_coarse_bins')
             pts_to_sample = np.unique(np.quantile(y_train, np.random.uniform(size=num_sample_pts*2+10)))
             pts_to_sample = np.setdiff1d(pts_to_sample,[self.y_min_train,self.y_max_train])
-            shortfall = len(pts_to_sample)-num_sample_pts
-            if shortfall>0:
-                newpt_cands = np.setdiff1d(self.unique_y, np.union1d(
-                            pts_to_sample,[self.y_min_train,self.y_max_train]))
-                newpts = np.random.choice(newpt_cands, shortfall)
+            # With a discrete target the random quantiles can repeat, leaving
+            # fewer distinct points than num_sample_pts: top up from the
+            # unused unique values of y (without replacement).
+            newpt_cands = np.setdiff1d(self.unique_y, np.union1d(
+                        pts_to_sample,[self.y_min_train,self.y_max_train]))
+            excess = len(pts_to_sample)-num_sample_pts
+            if (excess>0) and (len(newpt_cands)>0):
+                # Long-standing behavior when there are already enough
+                # points: add `excess` more, so that existing models
+                # reproduce.
+                newpts = np.random.choice(newpt_cands, excess)
                 pts_to_sample = np.union1d(pts_to_sample, newpts)
+            elif excess<0:
+                num_new = min(-excess, len(newpt_cands))
+                if num_new>0:
+                    newpts = np.random.choice(newpt_cands, num_new, replace=False)
+                    pts_to_sample = np.union1d(pts_to_sample, newpts)
         # pts_to_sample = np.sort(pts_to_sample) #shouldn't need this since we sort in get_bin_pts
         return(pts_to_sample)
 
@@ -678,7 +689,12 @@ class Coarsage(StructureBoostMulti):
             if num_sample_pts<=num_avail:
                 sampled_pts = np.random.choice(pts_to_sample, replace=False, size=num_sample_pts)
             else:
-                warnings.warn(f'Trying to sample {num_sample_pts} pts from {num_avail} available')
+                raise ValueError(
+                    f'num_coarse_bins={self.num_coarse_bins} needs '
+                    f'{num_sample_pts} distinct interior bin points, but only '
+                    f'{num_avail} are available (y_train has {self.num_uv} '
+                    f'unique values).  Use fewer coarse bins, or '
+                    f"binpt_method='fixed' or 'fixed-rss' for a discrete target.")
             if no_growth_mode:
                 binvec = np.unique(
                             np.concatenate(([self.y_min_train],sampled_pts[1:], 
