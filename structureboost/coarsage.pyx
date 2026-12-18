@@ -674,7 +674,6 @@ class Coarsage(StructureBoostMulti):
                 if num_new>0:
                     newpts = np.random.choice(newpt_cands, num_new, replace=False)
                     pts_to_sample = np.union1d(pts_to_sample, newpts)
-        # pts_to_sample = np.sort(pts_to_sample) #shouldn't need this since we sort in get_bin_pts
         return(pts_to_sample)
 
     def get_bin_pts(self, y_train, random_seed=None, no_growth_mode=False):
@@ -687,6 +686,13 @@ class Coarsage(StructureBoostMulti):
             num_sample_pts = self.num_coarse_bins-2 + 2*(self.range_extension=='none')
             num_avail = len(pts_to_sample)
             if num_sample_pts<=num_avail:
+                # sampled_pts stays in random order (not sorted).  The
+                # no-growth and fixed-rss branches drop sampled_pts[0], which
+                # must be a random point so that every candidate can be used.
+                # The 'midpt' and 'runif' rules therefore interpolate between
+                # random pairs of points, which spreads the edges over the
+                # range; sorting first was tried (PR #35) and was better on
+                # some datasets and worse on others, so the order is kept.
                 sampled_pts = np.random.choice(pts_to_sample, replace=False, size=num_sample_pts)
             else:
                 raise ValueError(

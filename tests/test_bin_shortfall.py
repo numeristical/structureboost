@@ -56,3 +56,17 @@ def test_too_few_unique_values_raises(concrete):
     y = np.round(concrete[1] / 10) * 10  # 9 unique values, 7 interior
     with pytest.raises(ValueError, match="distinct interior bin points"):
         fit(concrete, y, 10)
+
+
+def test_fixed_rss_uses_every_candidate(concrete):
+    """fixed-rss drops one sampled point to make room for the end points; it
+    must be a random one, so the lowest interior edge is used too."""
+    X, y, fc = concrete
+    edges = np.linspace(y.min(), y.max(), 12)
+    m = stb.Coarsage(num_trees=5, max_depth=3, feature_configs=fc,
+                     num_coarse_bins=5, binpt_method='fixed-rss',
+                     binpt_vec=edges)
+    m.analyze_y_train(y)
+    used = np.unique(np.concatenate([m.get_bin_pts(y, random_seed=s)
+                                     for s in range(200)]))
+    np.testing.assert_array_equal(used, edges)
