@@ -25,6 +25,10 @@ jobs:
           - os: ubuntu-latest
             python: "3.10"
             deps: minimum
+          # pandas 2 on a current Python (the latest jobs get pandas 3)
+          - os: ubuntu-latest
+            python: "3.12"
+            deps: pandas2
     steps:
       - uses: actions/checkout@v7
 
@@ -39,8 +43,18 @@ jobs:
           "numpy==1.23.5" "pandas==1.5.*" "scipy==1.9.*"
           "matplotlib==3.5.*" "joblib==1.0.*" "splinecalib==0.0.13"
 
+      - name: Install pandas 2
+        if: matrix.deps == 'pandas2'
+        run: python -m pip install "pandas>=2,<3"
+
       - name: Install package
         run: python -m pip install . pytest
+
+      # pandas 3 returns read-only arrays from to_numpy(); make sure the
+      # latest jobs keep testing against it (it needs Python 3.11+)
+      - name: Check pandas 3 is tested
+        if: matrix.deps == 'latest' && matrix.python != '3.10'
+        run: python -c "import pandas; assert int(pandas.__version__.split('.')[0]) >= 3, pandas.__version__"
 
       - name: Show versions
         run: python -m pip list

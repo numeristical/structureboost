@@ -1273,7 +1273,9 @@ def predict_fine_logits(pred_tens_float, pred_tens_int, X, bv_mat,
     """
     cdef double[:, :, ::1] dtm_float = np.ascontiguousarray(pred_tens_float, dtype=np.float64)
     cdef np.int32_t[:, :, ::1] dtm_int = np.ascontiguousarray(pred_tens_int, dtype=np.int32)
-    cdef double[:, ::1] feats = np.ascontiguousarray(X, dtype=np.float64)
+    # const: X may be read-only (pandas 3 returns read-only views from
+    # to_numpy, and np.ascontiguousarray passes those through uncopied)
+    cdef const double[:, ::1] feats = np.ascontiguousarray(X, dtype=np.float64)
     cdef double[:, ::1] bv = np.ascontiguousarray(bv_mat, dtype=np.float64)
     cdef double[::1] fine = np.ascontiguousarray(fine_binpts, dtype=np.float64)
 
@@ -1315,7 +1317,7 @@ def predict_fine_logits(pred_tens_float, pred_tens_int, X, bv_mat,
 @cython.wraparound(False)
 cdef void _find_leaves(double[:, :, ::1] dtm_float,
                        np.int32_t[:, :, ::1] dtm_int,
-                       double[:, ::1] feats,
+                       const double[:, ::1] feats,
                        Py_ssize_t start, Py_ssize_t end,
                        np.int32_t[:, ::1] leaves) noexcept nogil:
     # Same traversal as predict_with_tensor_c_mc, but records the leaf's
