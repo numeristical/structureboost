@@ -159,3 +159,21 @@ def test_coarsage_crps_trains():
     pdfs = fit(100, 0.05)
     np.testing.assert_allclose(pdfs.probmat.sum(axis=1), 1.0)
     assert pdfs.crps_mean(y_te) < 0.5 * fit(1, 0.0).crps_mean(y_te)
+
+
+@pytest.mark.parametrize("direction", [-np.inf, np.inf])
+@pytest.mark.parametrize("y_on", ["fine", "coarse"])
+def test_crps_grad_coarse_edge_one_ulp_from_fine_edge(direction, y_on):
+    """A coarse edge one ulp from a fine edge (as Coarsage's midpoint bins
+    produce when two pairs of points share a midpoint) leaves a merged bin
+    that is empty once the edges are centred. With y on it the gradient
+    was NaN; it must match the gradient with the edges equal."""
+    fine = np.array([0.0, 0.6822214839251166, 2.0, 40.0])
+    e = fine[1]
+    near = np.nextafter(e, direction)
+    P = np.array([[0.2, 0.5, 0.3]])
+    y = np.array([e if y_on == "fine" else near])
+    got = crps_exact_link_der_12(y, fine, P, np.array([0.0, near, 40.0]))
+    want = crps_exact_link_der_12(y, fine, P, np.array([0.0, e, 40.0]))
+    assert np.isfinite(got).all()
+    np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)

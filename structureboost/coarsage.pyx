@@ -85,7 +85,7 @@ class Coarsage(StructureBoostMulti):
         will begin to give "partial credit" further away.  The min value is 2
         and the maximum value is the number of bins-1.  Default is None, which
         means the algorithm will choose a value automatically. Currently this
-        is done by taking the (rounded) square root of the number of bins.
+        is done by taking a quarter of the number of coarse bins, rounded.
 
     bin_interp : str, Default is 'runif'
         How to create the bin points from the randomly chosen target values
@@ -106,22 +106,28 @@ class Coarsage(StructureBoostMulti):
         (inter-quartile range) of the training data is computed, and its
         width is multiplied by .25.
 
-    max_depth : int, default is 3
-        The maximum depth to use when building trees for the coarse classifier.\
-        Smaller values are more likely to underfit and 
+    max_depth : int
+        The maximum depth to use when building trees for the coarse classifier.
+        Required.  Smaller values are more likely to underfit and 
         larger values more likely to overfit.
 
-    learning_rate : float, default is .05
+    learning_rate : float, default is .02
         The "step size" to take when adding each new tree to the model.
         We recommend using a relatively low learning rate combined with
         early stopping.
 
-    binpt_growth_wait : int, default is 4
+    binpt_growth_wait : int, default is 0
         How many iterations to wait between "growth" steps (where you sample
-        potentially new bin pts).  A setting of 0 means you sample new points
-        every step.  Default is 4 which means it grows every fifth step. The
-        purpose is to avoid growing the resolution too quickly, which can slow
-        down the training.
+        potentially new bin pts).  The default of 0 means you sample new points
+        every step; a setting of 4 grows every fifth step.  Waiting longer
+        keeps the resolution from growing too quickly, which can slow down
+        the training.  Growth stops once the fine grid reaches
+        `max_resolution` bins.
+
+    max_resolution : int, default is 3000
+        The most bins the fine grid (the union of every tree's bin points)
+        may have.  Once it is reached, later trees draw their bin points from
+        the existing grid instead of sampling new ones.
 
     initial_growth_steps : int, default is 2
         The number of growth steps to take initially (regardless of the setting

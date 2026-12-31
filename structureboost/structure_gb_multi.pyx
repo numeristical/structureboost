@@ -731,7 +731,11 @@ cdef void _crps_exact_grad_rows(const double[::1] y, const double[::1] L,
             # plus the within-bin term q_k w_k / 3
             Bq = (ck * (Ql - (Qtot - Ql - qk)) - (Ml - (Mtot - Ml - qk * ck))
                   + qk * w[k] / 3)
-            if (yy >= L[k]) and (yy <= R[k]):
+            # a merged bin can have zero width once centred (an edge one
+            # ulp from another, as midpoint bins produce); y can then only
+            # be on its boundary, where the inside formula tends to
+            # |c_k - y| = 0
+            if (w[k] > 0) and (yy >= L[k]) and (yy <= R[k]):
                 A = ((yy - L[k]) * (yy - L[k]) + (R[k] - yy) * (R[k] - yy)) / (2 * w[k])
             else:
                 A = fabs(ck - yy)
