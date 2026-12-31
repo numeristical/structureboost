@@ -46,12 +46,29 @@ class Coarsage(StructureBoostMulti):
         binpt_sample_size) is chosen from the training data, and the interval 
         endpoints are chosen between those values (using the method indicated
         by `bin_interp`).  Other options are `fixed` (a given set of intervals
-        is used for each forest) or `fixed-rss` (a random sample of a fixed
-        set of endpoints is used)
+        is used for each forest), `fixed-rss` (a random sample of a fixed
+        set of endpoints is used) or `atomic`.
+
+        `atomic` is for a discrete target whose possible values are known:
+        give `binpt_vec` as the cut points between consecutive values (for
+        example the midpoints), so that each value has its own fine bin.  It
+        differs from `fixed-rss` in two ways, which let it learn a value
+        that carries much of the probability (such as zero rainfall, or a
+        margin of 3 in football):
+
+        * The starting distribution is the frequency of each value in
+          y_train, mixed with weight `atomic_init_mix` with a histogram on
+          random coarse bins (split within a bin by width), so that values
+          not seen in y_train keep some probability.
+        * A share `1 - atomic_uniform_frac` of each tree's interior cut
+          points is drawn at random quantiles of y_train, each moved to the
+          cut point just above its value, so a common value is isolated in
+          most trees.  The rest are drawn uniformly from the unused cut
+          points, as in `fixed-rss`.
 
     binpt_vec : list-like, default is None
-        The set of binpts to use for the 'fixed' or 'fixed-rss' methods
-        of bin point selection.  Ignored if `binpt_method` is 'auto'.
+        The set of binpts to use for the 'fixed', 'fixed-rss' or 'atomic'
+        methods of bin point selection.  Ignored if `binpt_method` is 'auto'.
 
     num_coarse_bins: int, default is 40
         The number of points to use in creating intervals for the coarse
@@ -161,6 +178,17 @@ class Coarsage(StructureBoostMulti):
         fit on y, scaled by c.  None or 1 gives the earlier behavior.
         The value used is stored in `reg_scale_` after fitting.
 
+    atomic_init_mix : float, default is 0.2
+        For binpt_method='atomic': the weight of the coarse histogram in
+        the starting distribution (the rest is the frequency of each value
+        in y_train).  0 starts from the frequencies alone, which gives
+        unseen values only the floor probability.
+
+    atomic_uniform_frac : float, default is 0.5
+        For binpt_method='atomic': the share of each tree's interior cut
+        points drawn uniformly; the rest are drawn at quantiles of y_train.
+        1 draws them all uniformly, as `fixed-rss` does.
+
     Other params are as in the main StructureBoost object and apply to the
     coarse learners.
 
@@ -195,7 +223,8 @@ class Coarsage(StructureBoostMulti):
                  random_seed=0, initial_model=None,
                  na_unseen_action='weighted_random',
                  prec_digits=6, default_configs=None, num_threads=1,
-                 reg_scale='auto'):
+                 reg_scale='auto', atomic_init_mix=0.2,
+                 atomic_uniform_frac=0.5):
         self.num_trees = num_trees
         self.reg_scale = reg_scale
         self.num_threads = num_threads
@@ -234,8 +263,17 @@ class Coarsage(StructureBoostMulti):
         self.na_unseen_action=na_unseen_action
         if self.binpt_method=='fixed_rss':
             self.binpt_method='fixed-rss'
-        if self.binpt_method not in ['fixed-rss', 'fixed','auto']:
+        if self.binpt_method not in ['fixed-rss', 'fixed','auto', 'atomic']:
             raise ValueError('unknown binpt_method')
+        if self.binpt_method=='atomic':
+            if binpt_vec is None:
+                raise ValueError("binpt_method='atomic' needs binpt_vec")
+            if not (0 <= atomic_init_mix <= 1):
+                raise ValueError("atomic_init_mix must be in [0, 1]")
+            if not (0 <= atomic_uniform_frac <= 1):
+                raise ValueError("atomic_uniform_frac must be in [0, 1]")
+        self.atomic_init_mix = atomic_init_mix
+        self.atomic_uniform_frac = atomic_uniform_frac
         if self.structure_block_size is None:
             if self.binpt_method=='fixed':
                 self.structure_block_size = int(np.round((len(self.binpt_vec)-1)/4))
@@ -245,7 +283,7 @@ class Coarsage(StructureBoostMulti):
         if self.structure_block_size>=self.num_coarse_bins:
             raise ValueError("structure_block_size must be strictly < num_coarse_bins")
         self.range_extension = range_extension
-        if self.binpt_method=='fixed-rss':
+        if self.binpt_method in ('fixed-rss', 'atomic'):
             self.range_extension='none'
         self.range_ext_param = range_ext_param
         if self.binpt_method=='fixed':
@@ -279,8 +317,39 @@ class Coarsage(StructureBoostMulti):
         else:
             init_bin_pts = self.get_bin_pts(y_train, random_seed=2**32-1-self.random_seed)
             self.init_pdf = get_pdf_from_data(init_bin_pts, y_train)
+            if self.binpt_method=='atomic':
+                self.init_pdf = self._atomic_init_pdf(y_train, self.init_pdf)
             return(PdfGroup(binvec = self.init_pdf.binvec,
                 probmat = np.tile(self.init_pdf.probvec, (X_train.shape[0],1))))
+
+    def _atomic_init_pdf(self, y_train, hist_pdf):
+        """The starting distribution for binpt_method='atomic': the
+        frequency of each value (each fine bin of binpt_vec) in y_train,
+        mixed with weight atomic_init_mix with the coarse histogram."""
+        edges = np.asarray(self.binpt_vec, dtype=float)
+        counts = np.histogram(y_train, bins=edges)[0].astype(float)
+        freq = counts / counts.sum()
+        hist = hist_pdf.add_binpts(edges).probvec
+        w = self.atomic_init_mix
+        p = (1 - w) * freq + w * hist
+        return PdfDiscrete(edges, p / p.sum())
+
+    def _atomic_bin_pts(self, y_train, no_growth_mode=False):
+        edges = np.asarray(self.binpt_vec, dtype=float)
+        cand = edges[1:-1]
+        if no_growth_mode:
+            cand = np.intersect1d(cand, self.binpt_vec_final)
+        k = min(self.num_coarse_bins - 1, len(cand))
+        n_q = int(round(k * (1 - self.atomic_uniform_frac)))
+        q = np.quantile(y_train, np.random.uniform(size=n_q))
+        # the cut point just above each sampled value
+        idx = np.searchsorted(cand, q, side='right')
+        pts = np.unique(cand[np.minimum(idx, len(cand) - 1)])
+        need = k - len(pts)
+        if need > 0:
+            pts = np.union1d(pts, np.random.choice(np.setdiff1d(cand, pts),
+                                                   need, replace=False))
+        return np.unique(np.concatenate(([edges[0]], pts, [edges[-1]])))
 
     def _update_curr_answer(self, curr_answer, X_train, index):
         if (index>0):
@@ -681,6 +750,8 @@ class Coarsage(StructureBoostMulti):
             np.random.seed(random_seed)
         if self.binpt_method == 'fixed':
             return(self.binpt_vec) # should I return a copy here?
+        elif self.binpt_method == 'atomic':
+            return(self._atomic_bin_pts(y_train, no_growth_mode))
         else:
             pts_to_sample = self.get_pts_to_sample(y_train, no_growth_mode)
             num_sample_pts = self.num_coarse_bins-2 + 2*(self.range_extension=='none')
